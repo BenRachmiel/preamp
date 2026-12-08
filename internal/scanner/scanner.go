@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -172,10 +173,17 @@ func (s *Scanner) Run() error {
 		}
 	}()
 
+	// Paths the walk could not read. Their contents are unknown, not deleted.
+	var unreadable []string
+
 	// --- Walker (runs in current goroutine) ---
 	walkErr := filepath.WalkDir(s.musicDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if path == s.musicDir {
+				return err
+			}
 			s.log.Warn("walk error", "path", path, "err", err)
+			unreadable = append(unreadable, path)
 			return nil
 		}
 		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
@@ -185,12 +193,12 @@ func (s *Scanner) Run() error {
 		ext := strings.ToLower(filepath.Ext(path))
 		if contentType, ok := supportedExts[ext]; ok {
 			// Skip unchanged files: cheap stat comparison avoids expensive open+read.
+			seenPaths[path] = true
 			info, err := d.Info()
 			if err != nil {
 				s.log.Warn("stat error", "path", path, "err", err)
 				return nil
 			}
-			seenPaths[path] = true
 			mtime := info.ModTime().UnixNano()
 			size := info.Size()
 			if known, ok := knownFiles[path]; ok && known.mtime == mtime && known.size == size {
@@ -226,10 +234,16 @@ func (s *Scanner) Run() error {
 		return writerErr
 	}
 
+	// An unmounted volume looks like an empty directory. Sweeping would delete every
+	// song, and stars, playlists and play history with them.
+	if len(seenPaths) == 0 && len(knownFiles) > 0 {
+		return fmt.Errorf("no audio files in %s but %d are indexed; leaving the index alone", s.musicDir, len(knownFiles))
+	}
+
 	// Mark-and-sweep: delete songs whose files no longer exist on disk.
 	var gone []string
 	for path := range knownFiles {
-		if !seenPaths[path] {
+		if !seenPaths[path] && !underAny(path, unreadable) {
 			gone = append(gone, path)
 		}
 	}
@@ -267,6 +281,13 @@ func (s *Scanner) Run() error {
 
 	s.log.Info("scan complete", "tracks", s.count.Load())
 	return nil
+}
+
+// underAny reports whether path is one of dirs or lies inside one.
+func underAny(path string, dirs []string) bool {
+	return slices.ContainsFunc(dirs, func(dir string) bool {
+		return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+	})
 }
 
 type trackInfo struct {

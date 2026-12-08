@@ -454,6 +454,7 @@ func TestScanDetectsDeleted(t *testing.T) {
 	tmpDir := t.TempDir()
 	fpath := filepath.Join(tmpDir, "track.mp3")
 	os.WriteFile(fpath, []byte("not a real mp3"), 0o644)
+	os.WriteFile(filepath.Join(tmpDir, "keep.mp3"), []byte("not a real mp3"), 0o644)
 
 	sc, database := setupScanner(t, tmpDir)
 
@@ -474,15 +475,90 @@ func TestScanDetectsDeleted(t *testing.T) {
 	}
 	defer put()
 
-	if n := queryInt(t, conn, `SELECT COUNT(*) FROM song`); n != 0 {
-		t.Errorf("songs after delete = %d, want 0", n)
+	if n := queryInt(t, conn, `SELECT COUNT(*) FROM song`); n != 1 {
+		t.Errorf("songs after delete = %d, want 1", n)
 	}
 	// Orphan album and artist should be cleaned up too.
-	if n := queryInt(t, conn, `SELECT COUNT(*) FROM album`); n != 0 {
-		t.Errorf("albums after delete = %d, want 0", n)
+	if n := queryInt(t, conn, `SELECT COUNT(*) FROM album`); n != 1 {
+		t.Errorf("albums after delete = %d, want 1", n)
 	}
-	if n := queryInt(t, conn, `SELECT COUNT(*) FROM artist`); n != 0 {
-		t.Errorf("artists after delete = %d, want 0", n)
+	if n := queryInt(t, conn, `SELECT COUNT(*) FROM artist`); n != 1 {
+		t.Errorf("artists after delete = %d, want 1", n)
+	}
+}
+
+// scanTwo indexes Keep/Album/a.mp3 and Lost/Album/b.mp3 under a fresh music dir.
+func scanTwo(t *testing.T) (string, *Scanner, *db.DB) {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "music")
+	for _, rel := range []string{"Keep/Album/a.mp3", "Lost/Album/b.mp3"} {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("not a real mp3"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sc, database := setupScanner(t, root)
+	if err := sc.Run(); err != nil {
+		t.Fatalf("first Run: %v", err)
+	}
+	return root, sc, database
+}
+
+func songCount(t *testing.T, database *db.DB) int {
+	t.Helper()
+	conn, put, err := database.ReadConn()
+	if err != nil {
+		t.Fatalf("ReadConn: %v", err)
+	}
+	defer put()
+	return queryInt(t, conn, `SELECT COUNT(*) FROM song`)
+}
+
+// A failed or unmounted volume must not wipe the index, and with it stars and playlists.
+func TestScanKeepsIndexWhenMusicDirUnavailable(t *testing.T) {
+	for name, breakDir := range map[string]func(root string) error{
+		"missing": os.RemoveAll,
+		"empty": func(root string) error {
+			if err := os.RemoveAll(root); err != nil {
+				return err
+			}
+			return os.Mkdir(root, 0o755)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, sc, database := scanTwo(t)
+			if err := breakDir(root); err != nil {
+				t.Fatal(err)
+			}
+			if err := sc.Run(); err == nil {
+				t.Error("Run succeeded, want an error")
+			}
+			if n := songCount(t, database); n != 2 {
+				t.Errorf("songs = %d, want 2", n)
+			}
+		})
+	}
+}
+
+func TestScanKeepsSongsUnderUnreadableDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	root, sc, database := scanTwo(t)
+	lost := filepath.Join(root, "Lost")
+	if err := os.Chmod(lost, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(lost, 0o755) })
+
+	if err := sc.Run(); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if n := songCount(t, database); n != 2 {
+		t.Errorf("songs = %d, want 2", n)
 	}
 }
 
