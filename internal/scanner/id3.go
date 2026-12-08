@@ -1,11 +1,18 @@
 package scanner
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/binary"
+	"errors"
 	"io"
+	"math"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // id3Tags holds the text metadata extracted from an ID3v2 tag.
@@ -20,20 +27,17 @@ type id3Tags struct {
 	tagSize int64 // total tag size including header (offset where audio begins)
 }
 
-// id3ReadCap is the maximum bytes to read from the start of a file for ID3v2
-// parsing: 10-byte header + 4KB tag body. 4KB covers all text frames in
-// practice — APIC (album art) is always placed after text frames by
-// real-world taggers, and text metadata rarely exceeds 2KB.
-const id3ReadCap = 10 + 4096
-
-// lyricsReadCap is the maximum tag size we'll read for lyrics extraction.
-// Lyrics frames (USLT/SYLT) can be 10-50KB+, so we need more than the
-// scanner's 4KB cap. 512KB covers any reasonable lyrics payload.
-const lyricsReadCap = 512 * 1024
+const (
+	// id3ChunkSize is the unit of reading. The first chunk holds every text
+	// frame of a typical tag, so scanning usually costs one read per file.
+	id3ChunkSize = 4096 + 10
+	// maxFrameSize is the largest frame payload worth loading.
+	maxFrameSize = 512 * 1024
+)
 
 // LyricLine represents a single line in a lyrics frame.
 type LyricLine struct {
-	Start int    // milliseconds; -1 for unsynced
+	Start int // milliseconds; -1 for unsynced
 	Value string
 }
 
@@ -44,114 +48,180 @@ type LyricFrame struct {
 	Lines  []LyricLine
 }
 
-// ReadID3v2Lyrics reads USLT and SYLT frames from an ID3v2 tag. Unlike
-// readID3v2 (optimized for the scanner with a 4KB cap), this reads the full
-// tag body (up to 512KB) to find lyrics frames which can be large.
-func ReadID3v2Lyrics(r io.ReadSeeker) ([]LyricFrame, error) {
-	var hdr [10]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return nil, err
-	}
-	if hdr[0] != 'I' || hdr[1] != 'D' || hdr[2] != '3' {
-		return nil, nil // not ID3v2, no lyrics
-	}
-
-	major := hdr[3]
-	if major < 2 || major > 4 {
-		return nil, nil
-	}
-
-	rawTagSize := int64(hdr[6])<<21 | int64(hdr[7])<<14 | int64(hdr[8])<<7 | int64(hdr[9])
-	readSize := rawTagSize
-	if readSize > lyricsReadCap {
-		readSize = lyricsReadCap
-	}
-
-	body := make([]byte, readSize)
-	n, _ := io.ReadFull(r, body)
-	body = body[:n]
-
-	return parseLyricsFrames(body, major, rawTagSize, hdr[5]), nil
+// id3Window serves positioned reads from the last chunk fetched.
+type id3Window struct {
+	r   io.ReaderAt
+	buf []byte
+	off int64
 }
 
-// parseLyricsFrames scans ID3v2 frames looking for USLT/SYLT (or v2.2 ULT/SLT).
-func parseLyricsFrames(buf []byte, major byte, rawTagSize int64, flags byte) []LyricFrame {
-	pos := 0
+// at returns n bytes at off, or nil if the file ends first. The slice is only
+// valid until the next call.
+func (w *id3Window) at(off int64, n int) ([]byte, error) {
+	if off < w.off || off+int64(n) > w.off+int64(len(w.buf)) {
+		buf := make([]byte, max(n, id3ChunkSize))
+		read, err := w.r.ReadAt(buf, off)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		w.buf, w.off = buf[:read], off
+	}
+	start := int(off - w.off)
+	if start+n > len(w.buf) {
+		return nil, nil
+	}
+	return w.buf[start : start+n], nil
+}
 
-	// Skip extended header if present.
-	if flags&0x40 != 0 && major >= 3 && len(buf) >= 4 {
-		extSize := int64(binary.BigEndian.Uint32(buf[:4]))
+func syncsafe(b []byte) int64 {
+	return int64(b[0])<<21 | int64(b[1])<<14 | int64(b[2])<<7 | int64(b[3])
+}
+
+// walkID3v2 visits every wanted frame of the ID3v2 tag at the start of r,
+// wherever it sits in the tag. Other frames, such as artwork, are skipped
+// without being read. tagSize includes the header; ok is false if there is no
+// tag. A truncated or malformed tag ends the walk without an error.
+func walkID3v2(r io.ReaderAt, want func(id string) bool, visit func(id string, data []byte)) (tagSize int64, ok bool, err error) {
+	w := &id3Window{r: r}
+	hdr, err := w.at(0, 10)
+	if err != nil || hdr == nil || string(hdr[:3]) != "ID3" {
+		return 0, false, err
+	}
+	major, flags := hdr[3], hdr[5]
+	if major < 2 || major > 4 {
+		return 0, false, nil
+	}
+	end := 10 + syncsafe(hdr[6:10])
+	pos := int64(10)
+
+	// Skip the extended header. Its v2.4 size includes itself, v2.3 does not.
+	if flags&0x40 != 0 && major >= 3 {
+		ext, err := w.at(pos, 4)
+		if err != nil || ext == nil {
+			return end, true, err
+		}
 		if major == 4 {
-			extSize = int64(buf[0])<<21 | int64(buf[1])<<14 | int64(buf[2])<<7 | int64(buf[3])
-			extSize -= 4
-		}
-		pos = 4 + int(extSize)
-	}
-
-	frameIDLen := 4
-	frameSizeLen := 4
-	frameFlagsLen := 2
-	if major == 2 {
-		frameIDLen = 3
-		frameSizeLen = 3
-		frameFlagsLen = 0
-	}
-	frameHdrLen := frameIDLen + frameSizeLen + frameFlagsLen
-
-	var frames []LyricFrame
-
-	for {
-		if int64(pos) >= rawTagSize {
-			break
-		}
-		if pos+frameHdrLen > len(buf) {
-			break
-		}
-
-		hdrBuf := buf[pos : pos+frameHdrLen]
-		pos += frameHdrLen
-
-		if hdrBuf[0] == 0 {
-			break // padding
-		}
-
-		frameID := string(hdrBuf[:frameIDLen])
-
-		var frameSize int64
-		if major == 2 {
-			frameSize = int64(hdrBuf[3])<<16 | int64(hdrBuf[4])<<8 | int64(hdrBuf[5])
-		} else if major == 4 {
-			frameSize = int64(hdrBuf[4])<<21 | int64(hdrBuf[5])<<14 | int64(hdrBuf[6])<<7 | int64(hdrBuf[7])
+			pos += syncsafe(ext)
 		} else {
-			frameSize = int64(binary.BigEndian.Uint32(hdrBuf[frameIDLen : frameIDLen+4]))
+			pos += 4 + int64(binary.BigEndian.Uint32(ext))
 		}
-
-		if frameSize <= 0 {
-			break
-		}
-
-		end := pos + int(frameSize)
-		if end > len(buf) {
-			break
-		}
-
-		data := buf[pos:end]
-
-		switch frameID {
-		case "USLT", "ULT":
-			if f, ok := parseUSLT(data); ok {
-				frames = append(frames, f)
-			}
-		case "SYLT", "SLT":
-			if f, ok := parseSYLT(data); ok {
-				frames = append(frames, f)
-			}
-		}
-
-		pos = end
 	}
 
-	return frames
+	idLen, hdrLen := 4, 10
+	if major == 2 {
+		idLen, hdrLen = 3, 6
+	}
+
+	for pos+int64(hdrLen) <= end {
+		h, err := w.at(pos, hdrLen)
+		if err != nil || h == nil || h[0] == 0 { // zero byte: padding
+			return end, true, err
+		}
+		id := string(h[:idLen])
+		var size int64
+		var frameFlags byte
+		switch major {
+		case 2:
+			size = int64(h[3])<<16 | int64(h[4])<<8 | int64(h[5])
+		case 3:
+			size, frameFlags = int64(binary.BigEndian.Uint32(h[4:8])), h[9]
+		case 4:
+			size, frameFlags = syncsafe(h[4:8]), h[9]
+		}
+		pos += int64(hdrLen)
+		if pos+size > end {
+			break
+		}
+		if size > 0 && size <= maxFrameSize && want(id) {
+			data, err := w.at(pos, int(size))
+			if err != nil || data == nil {
+				return end, true, err
+			}
+			if data, ok := frameData(major, frameFlags, data); ok {
+				visit(id, data)
+			}
+		}
+		pos += size
+	}
+	return end, true, nil
+}
+
+// frameData undoes per-frame encoding. Compressed and encrypted frames are
+// reported as unreadable.
+func frameData(major, flags byte, data []byte) ([]byte, bool) {
+	var unreadable, grouped, lengthPrefixed, unsynchronised byte
+	switch major {
+	case 3:
+		unreadable, grouped = 0xC0, 0x20
+	case 4:
+		unreadable, grouped, lengthPrefixed, unsynchronised = 0x0C, 0x40, 0x01, 0x02
+	}
+	if flags&unreadable != 0 {
+		return nil, false
+	}
+	skip := 0
+	if flags&grouped != 0 {
+		skip++
+	}
+	if flags&lengthPrefixed != 0 {
+		skip += 4
+	}
+	if skip > len(data) {
+		return nil, false
+	}
+	data = data[skip:]
+	if flags&unsynchronised != 0 {
+		data = bytes.ReplaceAll(data, []byte{0xFF, 0x00}, []byte{0xFF})
+	}
+	return data, true
+}
+
+// ReadID3v2Lyrics reads lyrics from SYLT and USLT frames. USLT text carrying
+// LRC timestamps is returned as synced, unless a SYLT frame already provides
+// synced lyrics.
+func ReadID3v2Lyrics(r io.ReaderAt) ([]LyricFrame, error) {
+	var sylt, uslt []LyricFrame
+	_, _, err := walkID3v2(r,
+		func(id string) bool {
+			return id == "USLT" || id == "ULT" || id == "SYLT" || id == "SLT"
+		},
+		func(id string, data []byte) {
+			if id == "SYLT" || id == "SLT" {
+				if f, ok := parseSYLT(data); ok {
+					sylt = append(sylt, f)
+				}
+			} else if f, ok := parseUSLT(data); ok {
+				uslt = append(uslt, f)
+			}
+		})
+	if len(sylt) > 0 {
+		uslt = slices.DeleteFunc(uslt, func(f LyricFrame) bool { return f.Synced })
+	}
+	return append(sylt, uslt...), err
+}
+
+var lrcTag = regexp.MustCompile(`^\s*\[(\d+):(\d+(?:\.\d+)?)\]`)
+
+// parseLRC returns the timestamped lines of LRC text in time order. A line may
+// carry several timestamps, one per time it is sung. Untimed lines are dropped.
+func parseLRC(text string) []LyricLine {
+	var lines []LyricLine
+	for rest := range strings.SplitSeq(text, "\n") {
+		var starts []int
+		for m := lrcTag.FindStringSubmatch(rest); m != nil; m = lrcTag.FindStringSubmatch(rest) {
+			mins, minErr := strconv.Atoi(m[1])
+			secs, secErr := strconv.ParseFloat(m[2], 64)
+			if minErr == nil && secErr == nil {
+				starts = append(starts, mins*60_000+int(math.Round(secs*1000)))
+			}
+			rest = rest[len(m[0]):]
+		}
+		for _, start := range starts {
+			lines = append(lines, LyricLine{Start: start, Value: strings.TrimSpace(rest)})
+		}
+	}
+	slices.SortStableFunc(lines, func(a, b LyricLine) int { return cmp.Compare(a.Start, b.Start) })
+	return lines
 }
 
 // parseUSLT parses an unsynced lyrics frame (USLT/ULT).
@@ -174,7 +244,9 @@ func parseUSLT(data []byte) (LyricFrame, bool) {
 		return LyricFrame{}, false
 	}
 
-	// Split into lines
+	if lines := parseLRC(text); len(lines) > 0 {
+		return LyricFrame{Lang: lang, Synced: true, Lines: lines}, true
+	}
 	lines := splitLyricLines(text)
 
 	return LyricFrame{
@@ -221,7 +293,8 @@ func parseSYLT(data []byte) (LyricFrame, bool) {
 			ms = ts * 26
 		}
 
-		lines = append(lines, LyricLine{Start: ms, Value: trimNull(text)})
+		// The spec marks a new line with a leading newline.
+		lines = append(lines, LyricLine{Start: ms, Value: strings.Trim(text, "\x00\r\n")})
 		rest = remainder
 	}
 
@@ -270,7 +343,7 @@ func readNullTerminated(data []byte, encoding byte) (string, []byte, bool) {
 	}
 	for i, b := range data {
 		if b == 0 {
-			return string(data[:i]), data[i+1:], true
+			return decodeByEncoding(data[:i], encoding), data[i+1:], true
 		}
 	}
 	return "", nil, false
@@ -280,7 +353,7 @@ func readNullTerminated(data []byte, encoding byte) (string, []byte, bool) {
 func decodeByEncoding(data []byte, encoding byte) string {
 	switch encoding {
 	case 0: // ISO-8859-1
-		return string(data)
+		return decodeLatin1(data)
 	case 3: // UTF-8
 		return string(data)
 	case 1: // UTF-16 with BOM
@@ -302,118 +375,21 @@ func splitLyricLines(text string) []LyricLine {
 	return lines
 }
 
-// readID3v2 reads only text frames from an ID3v2 tag. Performs a single read
-// of min(10+tagSize, 4106) bytes to get both the header and tag body in one
-// syscall, then parses frames from memory. Returns false if no valid ID3v2
-// header.
-func readID3v2(r io.Reader) (id3Tags, bool) {
-	// Single read: header + tag body in one syscall.
-	var buf [id3ReadCap]byte
-	n, _ := io.ReadAtLeast(r, buf[:], 10)
-	if n < 10 {
-		return id3Tags{}, false
-	}
-
-	if buf[0] != 'I' || buf[1] != 'D' || buf[2] != '3' {
-		return id3Tags{}, false
-	}
-
-	major := buf[3] // 2, 3, or 4
-	if major < 2 || major > 4 {
-		return id3Tags{}, false
-	}
-
-	// Syncsafe integer: 4 × 7 bits.
-	rawTagSize := int64(buf[6])<<21 | int64(buf[7])<<14 | int64(buf[8])<<7 | int64(buf[9])
-
-	body := buf[10:n]
-	if int64(len(body)) > rawTagSize {
-		body = body[:rawTagSize]
-	}
-
-	tags := parseID3v2Frames(body, major, rawTagSize, buf[5])
-	tags.tagSize = 10 + rawTagSize
-	return tags, true
-}
-
-// parseID3v2Frames parses ID3v2 frames from buf (tag body after the 10-byte
-// header). rawTagSize is the declared tag size from the header; flags is byte 5
-// of the header. Operates entirely in memory — no I/O.
-func parseID3v2Frames(buf []byte, major byte, rawTagSize int64, flags byte) id3Tags {
-	var tags id3Tags
-	pos := 0
-
-	// Skip extended header if present (flag bit 6).
-	if flags&0x40 != 0 && major >= 3 && len(buf) >= 4 {
-		extSize := int64(binary.BigEndian.Uint32(buf[:4]))
-		if major == 4 {
-			extSize = int64(buf[0])<<21 | int64(buf[1])<<14 | int64(buf[2])<<7 | int64(buf[3])
-			extSize -= 4
-		}
-		pos = 4 + int(extSize)
-	}
-
-	// Frame header sizes differ between v2.2 (6 bytes) and v2.3/v2.4 (10 bytes).
-	frameIDLen := 4
-	frameSizeLen := 4
-	frameFlagsLen := 2
-	if major == 2 {
-		frameIDLen = 3
-		frameSizeLen = 3
-		frameFlagsLen = 0
-	}
-	frameHdrLen := frameIDLen + frameSizeLen + frameFlagsLen
-
-	for {
-		if int64(pos) >= rawTagSize {
-			break
-		}
-		if pos+frameHdrLen > len(buf) {
-			break // hit read cap
-		}
-
-		hdrBuf := buf[pos : pos+frameHdrLen]
-		pos += frameHdrLen
-
-		// Padding (all zeros) means end of frames.
-		if hdrBuf[0] == 0 {
-			break
-		}
-
-		frameID := string(hdrBuf[:frameIDLen])
-
-		var frameSize int64
-		if major == 2 {
-			frameSize = int64(hdrBuf[3])<<16 | int64(hdrBuf[4])<<8 | int64(hdrBuf[5])
-		} else if major == 4 {
-			frameSize = int64(hdrBuf[4])<<21 | int64(hdrBuf[5])<<14 | int64(hdrBuf[6])<<7 | int64(hdrBuf[7])
-		} else {
-			frameSize = int64(binary.BigEndian.Uint32(hdrBuf[frameIDLen : frameIDLen+4]))
-		}
-
-		if frameSize <= 0 {
-			break
-		}
-
-		end := pos + int(frameSize)
-
-		// Only decode text frames we care about.
-		if wantTextFrame(frameID, major) && frameSize < 4096 {
-			if end > len(buf) {
-				break // frame extends past read cap
+// readID3v2 reads the text metadata of an ID3v2 tag. ok is false if there is
+// no tag.
+func readID3v2(r io.ReaderAt) (tags id3Tags, ok bool, err error) {
+	var major byte = 3
+	tags.tagSize, ok, err = walkID3v2(r,
+		func(id string) bool {
+			if len(id) == 3 {
+				major = 2
 			}
-			val := decodeTextFrame(buf[pos:end])
-			applyTag(&tags, frameID, val, major)
-		}
-
-		// Advance past frame data (or skip unwanted frames like APIC).
-		if end > len(buf) {
-			break // can't advance past read cap
-		}
-		pos = end
-	}
-
-	return tags
+			return wantTextFrame(id, major)
+		},
+		func(id string, data []byte) {
+			applyTag(&tags, id, decodeTextFrame(data), major)
+		})
+	return tags, ok, err
 }
 
 // wantTextFrame returns true for frame IDs we need to extract.
@@ -465,7 +441,7 @@ func decodeTextFrame(data []byte) string {
 
 	switch encoding {
 	case 0: // ISO-8859-1
-		return trimNull(string(payload))
+		return trimNull(decodeLatin1(payload))
 	case 3: // UTF-8
 		return trimNull(string(payload))
 	case 1: // UTF-16 with BOM
@@ -474,6 +450,19 @@ func decodeTextFrame(data []byte) string {
 		return trimNull(decodeUTF16BE(payload))
 	}
 	return trimNull(string(payload))
+}
+
+// decodeLatin1 converts ISO-8859-1 to UTF-8. Many taggers write UTF-8 and
+// label it Latin-1, so bytes that are already valid UTF-8 are kept.
+func decodeLatin1(data []byte) string {
+	if utf8.Valid(data) {
+		return string(data)
+	}
+	runes := make([]rune, len(data))
+	for i, b := range data {
+		runes[i] = rune(b)
+	}
+	return string(runes)
 }
 
 func decodeUTF16(data []byte) string {

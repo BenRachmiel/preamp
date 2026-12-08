@@ -51,7 +51,7 @@ func TestReadID3v2Basic(t *testing.T) {
 	})
 
 	r := bytes.NewReader(data)
-	tags, ok := readID3v2(r)
+	tags, ok, _ := readID3v2(r)
 	if !ok {
 		t.Fatal("readID3v2 returned false")
 	}
@@ -125,7 +125,7 @@ func TestReadID3v2SkipsAPIC(t *testing.T) {
 
 	data := append(hdr[:], frameData...)
 	r := bytes.NewReader(data)
-	tags, ok := readID3v2(r)
+	tags, ok, _ := readID3v2(r)
 	if !ok {
 		t.Fatal("readID3v2 returned false for tag with APIC")
 	}
@@ -138,8 +138,8 @@ func TestReadID3v2SkipsAPIC(t *testing.T) {
 }
 
 func TestReadID3v2OversizedAPIC(t *testing.T) {
-	// Tag: TIT2 frame, then APIC >4KB, then TPE1 after the cap.
-	// We expect TIT2 to parse, APIC to cause a clean stop, TPE1 lost.
+	// Tag: TIT2 frame, then APIC larger than one read chunk, then TPE1.
+	// Both text frames must be found: art is seeked past, whatever its size.
 	var buf bytes.Buffer
 
 	// TIT2 frame
@@ -151,7 +151,7 @@ func TestReadID3v2OversizedAPIC(t *testing.T) {
 	buf.Write([]byte{0, 0})
 	buf.Write(title)
 
-	// APIC frame: 8KB of fake image data (exceeds 4KB read cap)
+	// APIC frame: 8KB of fake image data (larger than one read chunk)
 	apicData := make([]byte, 8*1024)
 	buf.WriteString("APIC")
 	binary.BigEndian.PutUint32(sizeBuf[:], uint32(len(apicData)))
@@ -180,18 +180,17 @@ func TestReadID3v2OversizedAPIC(t *testing.T) {
 
 	data := append(hdr[:], frameData...)
 	r := bytes.NewReader(data)
-	tags, ok := readID3v2(r)
+	tags, ok, _ := readID3v2(r)
 	if !ok {
 		t.Fatal("readID3v2 returned false for tag with oversized APIC")
 	}
 	if tags.title != "Before Art" {
 		t.Errorf("title = %q, want %q (should parse frame before APIC)", tags.title, "Before Art")
 	}
-	// TPE1 is beyond the 4KB read cap — graceful degradation means it's lost.
-	if tags.artist != "" {
-		t.Errorf("artist = %q, want empty (frame after 4KB cap should be lost)", tags.artist)
+	if tags.artist != "After Art" {
+		t.Errorf("artist = %q, want %q (frame after large art)", tags.artist, "After Art")
 	}
-	// tagSize must reflect the full declared size, not the read cap.
+	// tagSize must reflect the full declared size.
 	wantTagSize := int64(10 + size)
 	if tags.tagSize != wantTagSize {
 		t.Errorf("tagSize = %d, want %d", tags.tagSize, wantTagSize)
@@ -200,7 +199,7 @@ func TestReadID3v2OversizedAPIC(t *testing.T) {
 
 func TestReadID3v2NotID3(t *testing.T) {
 	r := bytes.NewReader([]byte("not an ID3 tag at all"))
-	_, ok := readID3v2(r)
+	_, ok, _ := readID3v2(r)
 	if ok {
 		t.Error("readID3v2 should return false for non-ID3 data")
 	}

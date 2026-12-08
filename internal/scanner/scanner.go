@@ -337,7 +337,11 @@ func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo,
 	// Use lightweight ID3v2 reader for MP3 — seeks past APIC frames
 	// without reading their data from disk at all.
 	if ext == ".mp3" {
-		if tags, ok := readID3v2(f); ok {
+		tags, ok, err := readID3v2(f)
+		if err != nil {
+			return trackInfo{}, fmt.Errorf("reading ID3 tag: %w", err)
+		}
+		if ok {
 			info.title = tags.title
 			info.artist = tags.artist
 			info.album = tags.album
