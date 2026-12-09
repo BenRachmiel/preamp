@@ -612,3 +612,51 @@ func TestReadTrackFallbackNoTags(t *testing.T) {
 		t.Errorf("ext = %q, want %q", info.ext, "mp3")
 	}
 }
+
+// A reader upgrade re-reads unchanged files by zeroing file_mtime. Song ids
+// must survive that, since stars and playlists point at them.
+func TestRereadCorrectsTagsAndKeepsIDs(t *testing.T) {
+	dir := t.TempDir()
+	tag := buildFrames(3, testFrame{id: "TIT2", data: []byte("\x03Real Title")})
+	if err := os.WriteFile(filepath.Join(dir, "01.mp3"), tag, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sc, database := setupScanner(t, dir)
+
+	scan := func() (id, title string) {
+		t.Helper()
+		if err := sc.Run(); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		conn, put, err := database.ReadConn()
+		if err != nil {
+			t.Fatalf("ReadConn: %v", err)
+		}
+		defer put()
+		if err := sqlitex.ExecuteTransient(conn, `SELECT id, title FROM song`, &sqlitex.ExecOptions{
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				id, title = stmt.ColumnText(0), stmt.ColumnText(1)
+				return nil
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id, title
+	}
+
+	before, _ := scan()
+	conn, put, err := database.WriteConn()
+	if err != nil {
+		t.Fatalf("WriteConn: %v", err)
+	}
+	err = sqlitex.ExecuteScript(conn, `UPDATE song SET title = 'stale', file_mtime = 0;`, nil)
+	put()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	after, title := scan()
+	if after != before || title != "Real Title" {
+		t.Errorf("id %q -> %q, title = %q", before, after, title)
+	}
+}

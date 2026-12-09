@@ -80,6 +80,10 @@ func (db *DB) init() error {
 		}
 	}
 
+	if err := upgradeIndex(conn); err != nil {
+		return fmt.Errorf("upgrading index: %w", err)
+	}
+
 	// Set busy_timeout on all read connections so they retry instead of
 	// failing immediately when the writer holds the WAL lock.
 	for range readPoolSize {
@@ -95,6 +99,24 @@ func (db *DB) init() error {
 	}
 
 	return nil
+}
+
+// readerVersion is bumped when the tag reader starts reading existing files
+// differently, so that the next scan re-reads files that have not changed.
+const readerVersion = 1
+
+func upgradeIndex(conn *sqlite.Conn) error {
+	var version int
+	if err := sqlitex.ExecuteTransient(conn, "PRAGMA user_version", &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error { version = stmt.ColumnInt(0); return nil },
+	}); err != nil {
+		return err
+	}
+	if version >= readerVersion {
+		return nil
+	}
+	return sqlitex.ExecuteScript(conn, fmt.Sprintf(
+		"UPDATE song SET file_mtime = 0; PRAGMA user_version = %d;", readerVersion), nil)
 }
 
 // WriteConn borrows the single write connection. Caller must call put when done.

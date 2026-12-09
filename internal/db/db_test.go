@@ -254,3 +254,58 @@ func TestSchemaAllTables(t *testing.T) {
 		})
 	}
 }
+
+func TestReaderUpgradeForcesReread(t *testing.T) {
+	dbPath := t.TempDir() + "/test.db"
+	// open runs fn against the database as one process lifetime.
+	open := func(fn func(conn *sqlite.Conn)) {
+		t.Helper()
+		database, err := Open(dbPath)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer database.Close()
+		conn, put, err := database.WriteConn()
+		if err != nil {
+			t.Fatalf("WriteConn: %v", err)
+		}
+		defer put()
+		fn(conn)
+	}
+	exec := func(conn *sqlite.Conn, script string) {
+		t.Helper()
+		if err := sqlitex.ExecuteScript(conn, script, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mtime := func(conn *sqlite.Conn) (got int64) {
+		t.Helper()
+		if err := sqlitex.ExecuteTransient(conn, `SELECT file_mtime FROM song WHERE id = 's1'`, &sqlitex.ExecOptions{
+			ResultFunc: func(stmt *sqlite.Stmt) error { got = stmt.ColumnInt64(0); return nil },
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	// A database written by an older build.
+	open(func(conn *sqlite.Conn) {
+		exec(conn, `
+			INSERT INTO artist (id, name) VALUES ('a1', 'A');
+			INSERT INTO album (id, artist_id, name) VALUES ('al1', 'a1', 'B');
+			INSERT INTO song (id, album_id, artist_id, title, duration, size, suffix, bitrate, content_type, path, file_mtime)
+				VALUES ('s1', 'al1', 'a1', 'T', 1, 1, 'mp3', 1, 'audio/mpeg', '/p.mp3', 42);
+			PRAGMA user_version = 0;`)
+	})
+	open(func(conn *sqlite.Conn) {
+		if got := mtime(conn); got != 0 {
+			t.Errorf("after upgrade file_mtime = %d, want 0", got)
+		}
+		exec(conn, `UPDATE song SET file_mtime = 43;`)
+	})
+	open(func(conn *sqlite.Conn) {
+		if got := mtime(conn); got != 43 {
+			t.Errorf("on later start file_mtime = %d, want 43", got)
+		}
+	})
+}
