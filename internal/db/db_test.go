@@ -309,3 +309,38 @@ func TestReaderUpgradeForcesReread(t *testing.T) {
 		}
 	})
 }
+
+func TestMigrationAddsReplayGainColumns(t *testing.T) {
+	dbPath := t.TempDir() + "/test.db"
+	database, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	conn, put, err := database.WriteConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Roll the table back to its shape before ReplayGain.
+	for _, col := range []string{"rg_track_gain", "rg_track_peak", "rg_album_gain", "rg_album_peak"} {
+		if err := sqlitex.ExecuteTransient(conn, "ALTER TABLE song DROP COLUMN "+col, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put()
+	database.Close()
+
+	database, err = Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer database.Close()
+	conn, put, err = database.ReadConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer put()
+	if err := sqlitex.ExecuteTransient(conn,
+		`SELECT rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak FROM song`, nil); err != nil {
+		t.Errorf("columns missing after migration: %v", err)
+	}
+}

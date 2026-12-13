@@ -161,7 +161,8 @@ func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
 	err = sqlitex.ExecuteTransient(conn, `
 		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
 		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art
+		       a.name, a.id, al.name, al.id, al.cover_art,
+		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
 		FROM song s
 		JOIN artist a ON a.id = s.artist_id
 		JOIN album al ON al.id = s.album_id
@@ -208,7 +209,8 @@ func (s *Server) handleGetSong(w http.ResponseWriter, r *http.Request) {
 	err = sqlitex.ExecuteTransient(conn, `
 		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
 		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art
+		       a.name, a.id, al.name, al.id, al.cover_art,
+		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
 		FROM song s
 		JOIN artist a ON a.id = s.artist_id
 		JOIN album al ON al.id = s.album_id
@@ -293,11 +295,12 @@ func albumFromRow(stmt *sqlite.Stmt) AlbumID3 {
 	return a
 }
 
-// songFromRow maps a standard 17-column song query result to SongID3.
+// songFromRow maps a standard 21-column song query result to SongID3.
 // Column order: s.id, s.title, s.track, s.disc, s.year, s.genre,
 //
 //	s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-//	a.name, a.id, al.name, al.id, al.cover_art
+//	a.name, a.id, al.name, al.id, al.cover_art,
+//	s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
 func songFromRow(stmt *sqlite.Stmt) SongID3 {
 	s := SongID3{
 		ID:          stmt.ColumnText(0),
@@ -317,11 +320,26 @@ func songFromRow(stmt *sqlite.Stmt) SongID3 {
 		Album:       stmt.ColumnText(14),
 		AlbumID:     stmt.ColumnText(15),
 		Type:        "music",
+		ReplayGain: &ReplayGain{
+			TrackGain: columnFloat(stmt, 17),
+			TrackPeak: columnFloat(stmt, 18),
+			AlbumGain: columnFloat(stmt, 19),
+			AlbumPeak: columnFloat(stmt, 20),
+		},
 	}
 	if stmt.ColumnText(16) != "" {
 		s.CoverArt = "al-" + s.AlbumID
 	}
 	return s
+}
+
+// columnFloat returns nil for a NULL column.
+func columnFloat(stmt *sqlite.Stmt, col int) *float64 {
+	if stmt.ColumnType(col) == sqlite.TypeNull {
+		return nil
+	}
+	v := stmt.ColumnFloat(col)
+	return &v
 }
 
 func indexLetter(name string) string {

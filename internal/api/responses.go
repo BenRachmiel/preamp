@@ -140,6 +140,16 @@ type SongID3 struct {
 	CoverArt    string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
 	Type        string `xml:"type,attr,omitempty" json:"type,omitempty"`
 	UserRating  int    `xml:"userRating,attr,omitempty" json:"userRating,omitempty"`
+	// OpenSubsonic: always present on a song, possibly empty.
+	ReplayGain *ReplayGain `xml:"replayGain" json:"replayGain"`
+}
+
+// ReplayGain is the OpenSubsonic replayGain object. Absent values are omitted.
+type ReplayGain struct {
+	TrackGain *float64 `xml:"trackGain,attr,omitempty" json:"trackGain,omitempty"`
+	AlbumGain *float64 `xml:"albumGain,attr,omitempty" json:"albumGain,omitempty"`
+	TrackPeak *float64 `xml:"trackPeak,attr,omitempty" json:"trackPeak,omitempty"`
+	AlbumPeak *float64 `xml:"albumPeak,attr,omitempty" json:"albumPeak,omitempty"`
 }
 
 type Genres struct {

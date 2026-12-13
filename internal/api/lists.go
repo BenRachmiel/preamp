@@ -168,7 +168,8 @@ func (s *Server) handleGetRandomSongs(w http.ResponseWriter, r *http.Request) {
 	err = sqlitex.ExecuteTransient(conn, `
 		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
 		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art
+		       a.name, a.id, al.name, al.id, al.cover_art,
+		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
 		FROM song s
 		JOIN artist a ON a.id = s.artist_id
 		JOIN album al ON al.id = s.album_id
@@ -262,7 +263,8 @@ func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
 	err = sqlitex.ExecuteTransient(conn, `
 		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
 		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art
+		       a.name, a.id, al.name, al.id, al.cover_art,
+		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
 		FROM star st
 		JOIN song s ON s.id = st.item_id
 		JOIN artist a ON a.id = s.artist_id
@@ -312,7 +314,8 @@ func (s *Server) handleGetSongsByGenre(w http.ResponseWriter, r *http.Request) {
 	err = sqlitex.ExecuteTransient(conn, `
 		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
 		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art
+		       a.name, a.id, al.name, al.id, al.cover_art,
+		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
 		FROM song s
 		JOIN artist a ON a.id = s.artist_id
 		JOIN album al ON al.id = s.album_id

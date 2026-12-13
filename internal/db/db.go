@@ -71,12 +71,18 @@ func (db *DB) init() error {
 		return err
 	}
 
-	// Idempotent column migration — SQLite has no ADD COLUMN IF NOT EXISTS.
+	// Idempotent column migrations — SQLite has no ADD COLUMN IF NOT EXISTS.
 	// Only ignore "duplicate column name" errors; propagate anything else.
-	if err := sqlitex.ExecuteTransient(conn,
-		`ALTER TABLE song ADD COLUMN file_mtime INTEGER NOT NULL DEFAULT 0`, nil); err != nil {
-		if !strings.Contains(err.Error(), "duplicate column name") {
-			return fmt.Errorf("migration file_mtime: %w", err)
+	for _, col := range []string{
+		"file_mtime INTEGER NOT NULL DEFAULT 0",
+		"rg_track_gain REAL",
+		"rg_track_peak REAL",
+		"rg_album_gain REAL",
+		"rg_album_peak REAL",
+	} {
+		if err := sqlitex.ExecuteTransient(conn, "ALTER TABLE song ADD COLUMN "+col, nil); err != nil &&
+			!strings.Contains(err.Error(), "duplicate column name") {
+			return fmt.Errorf("migration %q: %w", col, err)
 		}
 	}
 
@@ -103,7 +109,7 @@ func (db *DB) init() error {
 
 // readerVersion is bumped when the tag reader starts reading existing files
 // differently, so that the next scan re-reads files that have not changed.
-const readerVersion = 1
+const readerVersion = 2
 
 func upgradeIndex(conn *sqlite.Conn) error {
 	var version int

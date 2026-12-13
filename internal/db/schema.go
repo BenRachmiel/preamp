@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS song (
 	content_type TEXT NOT NULL,               -- audio/mpeg, etc.
 	path         TEXT NOT NULL UNIQUE,        -- absolute fs path
 	file_mtime   INTEGER NOT NULL DEFAULT 0, -- stat ModTime().UnixNano()
+	rg_track_gain REAL, -- ReplayGain dB; NULL when untagged
+	rg_track_peak REAL,
+	rg_album_gain REAL,
+	rg_album_peak REAL,
 	created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_song_album ON song(album_id);

@@ -303,6 +303,7 @@ type trackInfo struct {
 	year        int
 	track       int
 	disc        int
+	rg          replayGain
 	duration    int // seconds
 	bitrate     int // kbps
 }
@@ -349,6 +350,7 @@ func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo,
 			info.year = tags.year
 			info.track = tags.track
 			info.disc = tags.disc
+			info.rg = tags.rg
 			audioOffset = tags.tagSize
 		}
 	} else {
@@ -470,20 +472,33 @@ func (s *Scanner) upsertSong(conn *sqlite.Conn, t trackInfo, artistID, albumID s
 	id := db.NewID()
 	return sqlitex.ExecuteTransient(conn, `
 		INSERT INTO song (id, album_id, artist_id, title, track, disc, year, genre,
-		                   duration, size, suffix, bitrate, content_type, path, file_mtime)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                   duration, size, suffix, bitrate, content_type, path, file_mtime,
+		                   rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(path) DO UPDATE SET
 			title=excluded.title, track=excluded.track, disc=excluded.disc,
 			year=excluded.year, genre=excluded.genre, duration=excluded.duration,
 			size=excluded.size, suffix=excluded.suffix, bitrate=excluded.bitrate,
 			content_type=excluded.content_type, artist_id=excluded.artist_id,
-			album_id=excluded.album_id, file_mtime=excluded.file_mtime
+			album_id=excluded.album_id, file_mtime=excluded.file_mtime,
+			rg_track_gain=excluded.rg_track_gain, rg_track_peak=excluded.rg_track_peak,
+			rg_album_gain=excluded.rg_album_gain, rg_album_peak=excluded.rg_album_peak
 	`, &sqlitex.ExecOptions{
 		Args: []any{
 			id, albumID, artistID, t.title, t.track, t.disc, t.year, t.genre,
 			t.duration, t.size, t.ext, t.bitrate, t.contentType, t.path, t.fileMtime,
+			nullable(t.rg.trackGain), nullable(t.rg.trackPeak),
+			nullable(t.rg.albumGain), nullable(t.rg.albumPeak),
 		},
 	})
+}
+
+// nullable binds a missing value as SQL NULL.
+func nullable(v *float64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
 }
 
 func (s *Scanner) updateAlbumStats(conn *sqlite.Conn) error {

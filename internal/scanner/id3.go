@@ -24,7 +24,14 @@ type id3Tags struct {
 	year    int
 	track   int
 	disc    int
+	rg      replayGain
 	tagSize int64 // total tag size including header (offset where audio begins)
+}
+
+// replayGain holds the ReplayGain values of a track. A nil field was absent
+// or unparseable.
+type replayGain struct {
+	trackGain, trackPeak, albumGain, albumPeak *float64
 }
 
 const (
@@ -387,19 +394,72 @@ func readID3v2(r io.ReaderAt) (tags id3Tags, ok bool, err error) {
 			return wantTextFrame(id, major)
 		},
 		func(id string, data []byte) {
+			if id == "TXXX" || id == "TXX" {
+				applyUserText(&tags.rg, data)
+				return
+			}
 			applyTag(&tags, id, decodeTextFrame(data), major)
 		})
 	return tags, ok, err
+}
+
+// applyUserText records a TXXX frame (encoding, null-terminated description,
+// value) if it carries a ReplayGain value.
+func applyUserText(rg *replayGain, data []byte) {
+	if len(data) < 2 {
+		return
+	}
+	desc, rest, ok := readNullTerminated(data[1:], data[0])
+	if !ok {
+		return
+	}
+	val := trimNull(decodeByEncoding(rest, data[0]))
+	switch strings.ToUpper(strings.TrimSpace(desc)) {
+	case "REPLAYGAIN_TRACK_GAIN":
+		rg.trackGain = parseGain(val)
+	case "REPLAYGAIN_TRACK_PEAK":
+		rg.trackPeak = parsePeak(val)
+	case "REPLAYGAIN_ALBUM_GAIN":
+		rg.albumGain = parseGain(val)
+	case "REPLAYGAIN_ALBUM_PEAK":
+		rg.albumPeak = parsePeak(val)
+	}
+}
+
+// parseGain parses a gain such as "-6.54 dB"; the unit is optional.
+func parseGain(s string) *float64 {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && strings.EqualFold(s[len(s)-2:], "dB") {
+		s = strings.TrimSpace(s[:len(s)-2])
+	}
+	return parseFinite(s)
+}
+
+// parsePeak parses a linear peak amplitude, which cannot be negative.
+func parsePeak(s string) *float64 {
+	v := parseFinite(strings.TrimSpace(s))
+	if v == nil || *v < 0 {
+		return nil
+	}
+	return v
+}
+
+func parseFinite(s string) *float64 {
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil
+	}
+	return &v
 }
 
 // wantTextFrame returns true for frame IDs we need to extract.
 func wantTextFrame(id string, major byte) bool {
 	switch id {
 	// v2.3/v2.4 frame IDs
-	case "TIT2", "TPE1", "TALB", "TCON", "TRCK", "TPOS", "TDRC", "TYER":
+	case "TIT2", "TPE1", "TALB", "TCON", "TRCK", "TPOS", "TDRC", "TYER", "TXXX":
 		return true
 	// v2.2 frame IDs
-	case "TT2", "TP1", "TAL", "TCO", "TRK", "TPA", "TYE":
+	case "TT2", "TP1", "TAL", "TCO", "TRK", "TPA", "TYE", "TXX":
 		return major == 2
 	}
 	return false
