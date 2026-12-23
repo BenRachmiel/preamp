@@ -24,6 +24,11 @@ type Config struct {
 	CredentialTTL   time.Duration // PREAMP_CREDENTIAL_TTL (default 168h = 7 days)
 	CollectorToken  string        // PREAMP_COLLECTOR_TOKEN: bearer token for /admin/playhistory
 
+	// ListenBrainz scrobbling: plays recorded in play_history are forwarded when a token is set.
+	ListenBrainzToken string // PREAMP_LISTENBRAINZ_TOKEN: user token; empty disables forwarding
+	ListenBrainzURL   string // PREAMP_LISTENBRAINZ_URL (default https://api.listenbrainz.org)
+	ListenBrainzUser  string // PREAMP_LISTENBRAINZ_USER: only forward this Subsonic user's plays; empty = all
+
 	// Management UI auth — exactly one of OIDCIssuer or AdminSecretFile may be set.
 	OIDCIssuer       string // PREAMP_OIDC_ISSUER
 	OIDCClientID     string // PREAMP_OIDC_CLIENT_ID
@@ -83,6 +88,10 @@ func Load() (*Config, error) {
 	// Admin API config.
 	c.AdminListenAddr = envOr("PREAMP_ADMIN_LISTEN", ":4534")
 	c.CollectorToken = envOr("PREAMP_COLLECTOR_TOKEN", "")
+
+	c.ListenBrainzToken = envOr("PREAMP_LISTENBRAINZ_TOKEN", "")
+	c.ListenBrainzURL = envOr("PREAMP_LISTENBRAINZ_URL", "https://api.listenbrainz.org")
+	c.ListenBrainzUser = envOr("PREAMP_LISTENBRAINZ_USER", "")
 
 	// Management UI config.
 	c.OIDCIssuer = envOr("PREAMP_OIDC_ISSUER", "")

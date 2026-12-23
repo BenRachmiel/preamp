@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS play_history (
 CREATE INDEX IF NOT EXISTS idx_play_history_played ON play_history(played_at);
 CREATE INDEX IF NOT EXISTS idx_play_history_user_song ON play_history(user_id, song_id);
 
+-- Single-row cursor: the last play_history rowid forwarded to ListenBrainz.
+CREATE TABLE IF NOT EXISTS listenbrainz_cursor (
+	id         INTEGER PRIMARY KEY CHECK (id = 1),
+	last_rowid INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS playlist (
 	id         TEXT PRIMARY KEY,
 	user_id    TEXT NOT NULL,

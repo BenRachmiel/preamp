@@ -138,6 +138,17 @@ Both mint, renew, and revoke credentials scoped per authenticated user.
 | `PREAMP_OIDC_CLIENT_ID` | -- | OIDC client ID |
 | `PREAMP_OIDC_CLIENT_SECRET` | -- | OIDC client secret |
 | `PREAMP_OIDC_REDIRECT_URI` | -- | OIDC callback URL |
+| `PREAMP_LISTENBRAINZ_TOKEN` | -- | ListenBrainz user token; enables scrobble forwarding |
+| `PREAMP_LISTENBRAINZ_USER` | -- | Only forward this Subsonic user's plays (default: everyone) |
+| `PREAMP_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API base URL |
+
+### ListenBrainz scrobbling
+
+Every play recorded by the Subsonic `scrobble` endpoint (`submission=true`, the default) is forwarded to
+ListenBrainz in batches every 30 s. Now-playing pings (`submission=false`) are not plays and are ignored.
+A cursor in SQLite advances only after ListenBrainz accepts a batch, so restarts and outages lose nothing.
+Enabling it never replays existing history: forwarding starts after the newest play already recorded.
+A 401 (bad token) or 5xx is retried with backoff; a listen ListenBrainz rejects with 400 is logged and skipped.
 
 ## Development
 

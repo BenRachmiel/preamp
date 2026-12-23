@@ -78,6 +78,17 @@ spec:
                   name: {{ include "preamp.secretName" . }}
                   key: PREAMP_COLLECTOR_TOKEN
             {{- end }}
+            {{- if .Values.config.listenbrainzEnabled }}
+            - name: PREAMP_LISTENBRAINZ_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "preamp.secretName" . }}
+                  key: PREAMP_LISTENBRAINZ_TOKEN
+            {{- with .Values.config.listenbrainzUser }}
+            - name: PREAMP_LISTENBRAINZ_USER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: {{ .Values.probes.liveness.path }}

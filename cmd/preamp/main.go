@@ -17,6 +17,7 @@ import (
 	"github.com/BenRachmiel/preamp/internal/auth"
 	"github.com/BenRachmiel/preamp/internal/config"
 	"github.com/BenRachmiel/preamp/internal/db"
+	"github.com/BenRachmiel/preamp/internal/listenbrainz"
 	"github.com/BenRachmiel/preamp/internal/manage"
 	"github.com/BenRachmiel/preamp/internal/scanner"
 )
@@ -116,6 +117,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
+	fwdDone := make(chan struct{})
+	if cfg.ListenBrainzToken != "" {
+		fwd := listenbrainz.New(database, cfg.ListenBrainzURL, cfg.ListenBrainzToken, cfg.ListenBrainzUser, log)
+		go func() { fwd.Run(ctx); close(fwdDone) }()
+		log.Info("listenbrainz forwarding enabled", "user_filter", cfg.ListenBrainzUser)
+	} else {
+		close(fwdDone)
+	}
+
 	go func() {
 		log.Info("listening", "addr", cfg.ListenAddr, "port", "subsonic")
 		if err := subsonicSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -144,6 +154,7 @@ func main() {
 	if err := adminSrv.Shutdown(shutdownCtx); err != nil {
 		log.Error("admin shutdown error", "err", err)
 	}
+	<-fwdDone // let an in-flight batch finish before the deferred database.Close
 }
 
 func seedDevCredential(database *db.DB, cfg *config.Config) error {

@@ -12,6 +12,8 @@ config:
   listen: ":4533"
   credentialTTL: "168h"
   collectorTokenEnabled: false  # set true + add PREAMP_COLLECTOR_TOKEN to secret
+  listenbrainzEnabled: false    # set true + add PREAMP_LISTENBRAINZ_TOKEN to secret
+  listenbrainzUser: ""          # optional: only forward this Subsonic user's plays
 
 # -- UI + oauth2-proxy sidecar (set enabled: false to disable the management UI)
 ui:
