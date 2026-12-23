@@ -58,6 +58,10 @@ func TestListeningTotalsAndRankings(t *testing.T) {
 	if len(r.TopArtists) != 2 || r.TopArtists[0].Name != "ABBA" || r.TopArtists[0].Plays != 4 || r.TopArtists[0].Seconds != 3*231+249 {
 		t.Errorf("topArtists = %+v", r.TopArtists)
 	}
+	// Artists carry their most-played album so the UI can show artwork.
+	if r.TopArtists[0].AlbumID != "alb1" || r.TopArtists[1].AlbumID != "alb2" {
+		t.Errorf("topArtists albumIds = %q, %q; want alb1, alb2", r.TopArtists[0].AlbumID, r.TopArtists[1].AlbumID)
+	}
 	if len(r.TopAlbums) != 2 || r.TopAlbums[0].Name != "Gold" || r.TopAlbums[0].Artist != "ABBA" || r.TopAlbums[0].Plays != 4 {
 		t.Errorf("topAlbums = %+v", r.TopAlbums)
 	}
