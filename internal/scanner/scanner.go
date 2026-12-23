@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -35,6 +36,11 @@ type Scanner struct {
 	log      *slog.Logger
 	scanning atomic.Bool
 	count    atomic.Int64
+
+	mu     sync.Mutex // guards the start and end of a scan, and rescan
+	rescan bool       // a scan was requested while one was running
+
+	onVisit func(path string) // test hook: called for each file the walk finds
 }
 
 func New(database *db.DB, musicDir string, log *slog.Logger) *Scanner {
@@ -71,17 +77,41 @@ type trackJob struct {
 	contentType string
 }
 
-// Run performs a full scan of the music directory using a pipeline:
+// Run scans the music directory. If a scan is already running, Run asks it to
+// scan again when it is done and returns nil at once: the running walk may be
+// past whatever just changed.
+func (s *Scanner) Run() error {
+	s.mu.Lock()
+	if s.scanning.Load() {
+		s.rescan = true
+		s.mu.Unlock()
+		return nil
+	}
+	s.scanning.Store(true)
+	s.mu.Unlock()
+
+	var errs []error
+	for {
+		errs = append(errs, s.scan())
+
+		s.mu.Lock()
+		again := s.rescan
+		s.rescan = false
+		s.scanning.Store(again)
+		s.mu.Unlock()
+		if !again {
+			return errors.Join(errs...)
+		}
+	}
+}
+
+// scan performs one full pass over the music directory using a pipeline:
 //
 //	walker → parse workers (concurrent I/O) → DB writer (serialized batches)
 //
 // This hides NFS latency behind parallel file reads while keeping SQLite
 // writes serialized on the single write connection.
-func (s *Scanner) Run() error {
-	if !s.scanning.CompareAndSwap(false, true) {
-		return fmt.Errorf("scan already in progress")
-	}
-	defer s.scanning.Store(false)
+func (s *Scanner) scan() error {
 	s.count.Store(0)
 
 	s.log.Info("starting scan", "dir", s.musicDir, "workers", scanWorkers)
@@ -92,20 +122,12 @@ func (s *Scanner) Run() error {
 	}
 	defer put()
 
-	// Build path→(mtime, size) lookup from existing DB state for incremental skip.
-	type knownFile struct{ mtime, size int64 }
-	knownFiles := make(map[string]knownFile)
-	if err := sqlitex.ExecuteTransient(conn, `SELECT path, file_mtime, size FROM song`, &sqlitex.ExecOptions{
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			knownFiles[stmt.ColumnText(0)] = knownFile{
-				mtime: stmt.ColumnInt64(1),
-				size:  stmt.ColumnInt64(2),
-			}
-			return nil
-		},
-	}); err != nil {
+	// Existing DB state, for the incremental skip and for recognising moved files.
+	knownFiles, err := loadSongs(conn)
+	if err != nil {
 		return fmt.Errorf("loading known files: %w", err)
 	}
+	changes := newRemap()
 
 	// Track which paths we see during walk for deletion detection.
 	seenPaths := make(map[string]bool, len(knownFiles))
@@ -120,6 +142,10 @@ func (s *Scanner) Run() error {
 	// Buffer sized to prevent DB writer backpressure from stalling I/O workers.
 	results := make(chan trackInfo, 500)
 
+	// Basenames of new files that could not be read; one may be a moved song.
+	var failedMu sync.Mutex
+	failed := make(map[string]bool)
+
 	// --- Parse workers ---
 	var parseWg sync.WaitGroup
 	parseWg.Add(scanWorkers)
@@ -130,6 +156,11 @@ func (s *Scanner) Run() error {
 				info, err := readTrack(job.path, job.ext, job.contentType, s.log)
 				if err != nil {
 					s.log.Warn("reading track", "path", job.path, "err", err)
+					if _, ok := knownFiles[job.path]; !ok {
+						failedMu.Lock()
+						failed[filepath.Base(job.path)] = true
+						failedMu.Unlock()
+					}
 					continue
 				}
 				results <- info
@@ -146,16 +177,23 @@ func (s *Scanner) Run() error {
 	// --- DB writer (single goroutine) ---
 	const batchSize = 1000
 	var writerErr error
+	// New paths wait until the walk is over, when it is known whether they are
+	// moved songs. A first scan has nothing to move and streams them instead.
+	var added []trackInfo
 	var writerWg sync.WaitGroup
 	writerWg.Add(1)
 	go func() {
 		defer writerWg.Done()
 		batch := make([]trackInfo, 0, batchSize)
 		for info := range results {
-			batch = append(batch, info)
 			s.count.Add(1)
+			if _, ok := knownFiles[info.path]; !ok && len(knownFiles) > 0 {
+				added = append(added, info)
+				continue
+			}
+			batch = append(batch, info)
 			if len(batch) >= batchSize {
-				if err := s.insertBatch(conn, batch); err != nil {
+				if err := s.insertBatch(conn, batch, knownFiles, changes); err != nil {
 					writerErr = fmt.Errorf("inserting batch: %w", err)
 					// Drain remaining results so workers don't block.
 					for range results {
@@ -167,7 +205,7 @@ func (s *Scanner) Run() error {
 		}
 		// Flush remaining.
 		if len(batch) > 0 {
-			if err := s.insertBatch(conn, batch); err != nil {
+			if err := s.insertBatch(conn, batch, knownFiles, changes); err != nil {
 				writerErr = fmt.Errorf("inserting batch: %w", err)
 			}
 		}
@@ -189,6 +227,9 @@ func (s *Scanner) Run() error {
 		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
+		if s.onVisit != nil {
+			s.onVisit(path)
+		}
 
 		ext := strings.ToLower(filepath.Ext(path))
 		if contentType, ok := supportedExts[ext]; ok {
@@ -201,7 +242,7 @@ func (s *Scanner) Run() error {
 			}
 			mtime := info.ModTime().UnixNano()
 			size := info.Size()
-			if known, ok := knownFiles[path]; ok && known.mtime == mtime && known.size == size {
+			if known, ok := knownFiles[path]; ok && known.mtime == mtime && known.size == size && known.fingerprint != "" {
 				s.count.Add(1)
 				return nil
 			}
@@ -240,18 +281,60 @@ func (s *Scanner) Run() error {
 		return fmt.Errorf("no audio files in %s but %d are indexed; leaving the index alone", s.musicDir, len(knownFiles))
 	}
 
-	// Mark-and-sweep: delete songs whose files no longer exist on disk.
-	var gone []string
-	for path := range knownFiles {
-		if !seenPaths[path] && !underAny(path, unreadable) {
-			gone = append(gone, path)
+	// Mark-and-sweep: songs whose files are no longer on disk have moved or
+	// been deleted.
+	missing := func() (rows []songRow) {
+		for path, row := range knownFiles {
+			if !seenPaths[path] && !underAny(path, unreadable) {
+				rows = append(rows, row)
+			}
+		}
+		return rows
+	}
+	if len(missing()) > 0 {
+		// A file moved from ahead of the walk to behind it was seen at neither
+		// path. Look once more before giving up on anything.
+		late, err := s.readUnseen(knownFiles, seenPaths, &unreadable)
+		if err != nil {
+			return fmt.Errorf("looking for moved files: %w", err)
+		}
+		s.count.Add(int64(len(late)))
+		added = append(added, late...)
+	}
+	// A file moved the other way was seen at both.
+	if err := forgetVanished(knownFiles, seenPaths, added); err != nil {
+		return err
+	}
+	gone := missing()
+	moves := matchMoves(gone, added)
+	for path, row := range moves {
+		knownFiles[path] = row
+	}
+	for chunk := range slices.Chunk(added, batchSize) {
+		if err := s.insertBatch(conn, chunk, knownFiles, changes); err != nil {
+			return fmt.Errorf("inserting new tracks: %w", err)
 		}
 	}
-	if len(gone) > 0 {
-		if err := s.deleteSongs(conn, gone); err != nil {
+	if len(moves) > 0 {
+		s.log.Info("kept moved tracks", "count", len(moves))
+	}
+
+	moved := make(map[string]bool, len(moves))
+	for _, row := range moves {
+		moved[row.id] = true
+	}
+	var deleted []string
+	for _, row := range gone {
+		// An unreadable new file of the same name may be this song: wait.
+		if !moved[row.id] && !failed[filepath.Base(row.path)] {
+			deleted = append(deleted, row.path)
+		}
+	}
+	if len(deleted) > 0 {
+		if err := s.deleteSongs(conn, deleted); err != nil {
 			return fmt.Errorf("deleting removed songs: %w", err)
 		}
-		s.log.Info("removed deleted tracks", "count", len(gone))
+		s.log.Info("removed deleted tracks", "count", len(deleted))
 	}
 
 	// Assign folder art to albums and clear stale cover_art paths.
@@ -264,8 +347,9 @@ func (s *Scanner) Run() error {
 		return fmt.Errorf("updating album stats: %w", err)
 	}
 
-	// Clean up orphaned albums and artists after stats update.
-	if err := s.deleteOrphans(conn); err != nil {
+	// Clean up orphaned albums and artists after stats update, first handing
+	// their stars and ratings to whatever they were renamed to.
+	if err := s.deleteOrphans(conn, changes); err != nil {
 		return fmt.Errorf("deleting orphans: %w", err)
 	}
 
@@ -306,6 +390,7 @@ type trackInfo struct {
 	rg          replayGain
 	duration    int // seconds
 	bitrate     int // kbps
+	fingerprint string
 }
 
 func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo, err error) {
@@ -374,7 +459,7 @@ func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo,
 		info.title = strings.TrimSuffix(filepath.Base(path), ext)
 	}
 	if info.artist == "" {
-		info.artist = "Unknown Artist"
+		info.artist = unknownArtist
 	}
 	if info.album == "" {
 		info.album = filepath.Base(filepath.Dir(path))
@@ -388,10 +473,16 @@ func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo,
 		info.bitrate = bitrate
 	}
 
+	if info.fingerprint, err = fingerprint(f, audioOffset, stat.Size(), ext); err != nil {
+		return trackInfo{}, fmt.Errorf("fingerprinting: %w", err)
+	}
+
 	return info, nil
 }
 
-func (s *Scanner) insertBatch(conn *sqlite.Conn, tracks []trackInfo) error {
+// insertBatch writes tracks. known maps a track's path to the row it had
+// before, whose album and artist changes are recorded in changes.
+func (s *Scanner) insertBatch(conn *sqlite.Conn, tracks []trackInfo, known map[string]songRow, changes remap) (err error) {
 	endFn, err := sqlitex.ImmediateTransaction(conn)
 	if err != nil {
 		return err
@@ -422,6 +513,18 @@ func (s *Scanner) insertBatch(conn *sqlite.Conn, tracks []trackInfo) error {
 				return err
 			}
 			albumIDs[albumKey] = albumID
+		}
+
+		if old, ok := known[t.path]; ok {
+			changes.albums.add(old.albumID, albumID)
+			changes.artists.add(old.artistID, artistID)
+			// A moved song: repoint its row so the upsert updates it.
+			if old.path != t.path {
+				if err = sqlitex.ExecuteTransient(conn, `UPDATE song SET path = ? WHERE id = ?`,
+					&sqlitex.ExecOptions{Args: []any{t.path, old.id}}); err != nil {
+					return err
+				}
+			}
 		}
 
 		// Upsert song (by path).
@@ -473,8 +576,8 @@ func (s *Scanner) upsertSong(conn *sqlite.Conn, t trackInfo, artistID, albumID s
 	return sqlitex.ExecuteTransient(conn, `
 		INSERT INTO song (id, album_id, artist_id, title, track, disc, year, genre,
 		                   duration, size, suffix, bitrate, content_type, path, file_mtime,
-		                   rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                   rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, fingerprint)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(path) DO UPDATE SET
 			title=excluded.title, track=excluded.track, disc=excluded.disc,
 			year=excluded.year, genre=excluded.genre, duration=excluded.duration,
@@ -482,13 +585,14 @@ func (s *Scanner) upsertSong(conn *sqlite.Conn, t trackInfo, artistID, albumID s
 			content_type=excluded.content_type, artist_id=excluded.artist_id,
 			album_id=excluded.album_id, file_mtime=excluded.file_mtime,
 			rg_track_gain=excluded.rg_track_gain, rg_track_peak=excluded.rg_track_peak,
-			rg_album_gain=excluded.rg_album_gain, rg_album_peak=excluded.rg_album_peak
+			rg_album_gain=excluded.rg_album_gain, rg_album_peak=excluded.rg_album_peak,
+			fingerprint=excluded.fingerprint
 	`, &sqlitex.ExecOptions{
 		Args: []any{
 			id, albumID, artistID, t.title, t.track, t.disc, t.year, t.genre,
 			t.duration, t.size, t.ext, t.bitrate, t.contentType, t.path, t.fileMtime,
 			nullable(t.rg.trackGain), nullable(t.rg.trackPeak),
-			nullable(t.rg.albumGain), nullable(t.rg.albumPeak),
+			nullable(t.rg.albumGain), nullable(t.rg.albumPeak), t.fingerprint,
 		},
 	})
 }
@@ -654,7 +758,16 @@ func (s *Scanner) deleteSongs(conn *sqlite.Conn, paths []string) error {
 }
 
 // deleteOrphans removes albums with no songs and artists with no albums.
-func (s *Scanner) deleteOrphans(conn *sqlite.Conn) error {
+func (s *Scanner) deleteOrphans(conn *sqlite.Conn, changes remap) (err error) {
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
+		return err
+	}
+	defer endFn(&err)
+
+	if err := carryAnnotations(conn, changes); err != nil {
+		return fmt.Errorf("carrying stars and ratings: %w", err)
+	}
 	if err := sqlitex.ExecuteTransient(conn,
 		`DELETE FROM album WHERE id NOT IN (SELECT DISTINCT album_id FROM song)`, nil); err != nil {
 		return err

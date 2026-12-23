@@ -138,35 +138,6 @@ func TestScanEmptyDir(t *testing.T) {
 	}
 }
 
-func TestScanConcurrentBlocked(t *testing.T) {
-	musicDir := filepath.Join("..", "..", "test-music-lib")
-	if _, err := os.Stat(musicDir); err != nil {
-		t.Skip("test-music-lib not found, skipping")
-	}
-
-	sc, _ := setupScanner(t, musicDir)
-
-	// Start a scan in the background.
-	done := make(chan error, 1)
-	go func() { done <- sc.Run() }()
-
-	// Wait until the first scan is actively running.
-	for !sc.Scanning() {
-		// spin until the background goroutine sets Scanning() = true
-	}
-
-	// A concurrent scan should be rejected.
-	err := sc.Run()
-	if err == nil {
-		t.Error("expected error when starting a concurrent scan")
-	}
-
-	// Wait for original scan to finish.
-	if firstErr := <-done; firstErr != nil {
-		t.Fatalf("original scan failed: %v", firstErr)
-	}
-}
-
 func TestScanIdempotent(t *testing.T) {
 	musicDir := filepath.Join("..", "..", "test-music-lib")
 	if _, err := os.Stat(musicDir); err != nil {

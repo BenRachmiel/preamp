@@ -1,10 +1,11 @@
 package api
 
 import (
-	"fmt"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
+	_ "time/tzdata" // zone names must resolve in the scratch image
 
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
@@ -74,8 +75,9 @@ type listeningResponse struct {
 }
 
 // handleListening aggregates play_history for the stats page. Plays from every
-// user are included. tz is the caller's offset in minutes east of UTC, so days
-// and hours line up with their wall clock.
+// user are included. Days and hours follow the caller's wall clock: zone is an
+// IANA name such as Europe/Amsterdam, which follows daylight saving; without it,
+// tz is a fixed offset in minutes east of UTC.
 func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 	bad := func(msg string) { writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg}) }
 
@@ -95,7 +97,14 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	loc := time.FixedZone("", tz*60)
-	modifier := fmt.Sprintf("%+d minutes", tz)
+	if zone := r.URL.Query().Get("zone"); zone != "" {
+		var err error
+		// "Local" would silently mean the server's zone.
+		if loc, err = time.LoadLocation(zone); err != nil || zone == "Local" {
+			bad("zone must be an IANA time zone name")
+			return
+		}
+	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
@@ -104,7 +113,8 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 	}
 	defer put()
 
-	start, bucket, ok, err := listeningStart(conn, rng, time.Now().In(loc), loc, modifier)
+	today := dateOf(time.Now().In(loc))
+	start, bucket, ok, err := listeningStart(conn, rng, today, loc)
 	if err != nil {
 		s.log.Error("listening window", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
@@ -112,7 +122,7 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 	}
 	since := allTimeSince
 	if rng != "all" {
-		since = start.UTC().Format(playedAtLayout)
+		since = startOfDay(start, loc).UTC().Format(playedAtLayout)
 	}
 
 	resp := listeningResponse{
@@ -137,17 +147,24 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 		})
 
 	counts := map[string]seriesPoint{}
-	bucketFmt := "%Y-%m-%d"
+	key := "2006-01-02"
 	if bucket == "month" {
-		bucketFmt = "%Y-%m"
+		key = "2006-01"
 	}
-	q(`SELECT strftime(?, ph.played_at, ?) b, COUNT(*), COALESCE(SUM(s.duration), 0) `+from+` GROUP BY b`,
-		[]any{bucketFmt, modifier, since}, func(st *sqlite.Stmt) {
-			counts[st.ColumnText(0)] = seriesPoint{st.ColumnText(0), st.ColumnInt(1), st.ColumnInt(2)}
+	// Bucketed here rather than in SQL: each play needs its own UTC offset.
+	var parseErr error
+	q(`SELECT ph.played_at, s.duration `+from+` AND datetime(ph.played_at) IS NOT NULL`,
+		[]any{since}, func(st *sqlite.Stmt) {
+			at, err := time.Parse(playedAtLayout, st.ColumnText(0))
+			if err != nil {
+				parseErr = err
+				return
+			}
+			at = at.In(loc)
+			p := counts[at.Format(key)]
+			counts[at.Format(key)] = seriesPoint{at.Format(key), p.Plays + 1, p.Seconds + st.ColumnInt(1)}
+			resp.ByHour[at.Hour()]++
 		})
-
-	q(`SELECT CAST(strftime('%H', ph.played_at, ?) AS INTEGER), COUNT(*) `+from+` GROUP BY 1`,
-		[]any{modifier, since}, func(st *sqlite.Stmt) { resp.ByHour[st.ColumnInt(0)] = st.ColumnInt(1) })
 
 	q(`SELECT a.id, a.name, COUNT(*) plays, COALESCE(SUM(s.duration), 0) secs,
 	          (SELECT s2.album_id FROM play_history ph2 JOIN song s2 ON s2.id = ph2.song_id
@@ -178,7 +195,7 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 			resp.Genres = append(resp.Genres, genreCount{st.ColumnText(0), st.ColumnInt(1)})
 		})
 
-	if err != nil {
+	if err = errors.Join(err, parseErr); err != nil {
 		s.log.Error("listening query", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
 		return
@@ -186,11 +203,10 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 
 	if ok { // zero-fill so charts get a continuous axis
 		step := func(t time.Time) time.Time { return t.AddDate(0, 0, 1) }
-		key := "2006-01-02"
 		if bucket == "month" {
-			step, key = func(t time.Time) time.Time { return t.AddDate(0, 1, 0) }, "2006-01"
+			step = func(t time.Time) time.Time { return t.AddDate(0, 1, 0) }
 		}
-		for cur, end := start, time.Now().In(loc); !cur.After(end); cur = step(cur) {
+		for cur := start; !cur.After(today); cur = step(cur) {
 			k := cur.Format(key)
 			p, found := counts[k]
 			if !found {
@@ -202,22 +218,38 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// listeningStart returns the first bucket's start (in the caller's timezone) and the bucket size.
+// dateOf returns t's calendar date as midnight UTC. Calendar arithmetic is done
+// on these, free of the gaps and repeats of a zone with daylight saving.
+func dateOf(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// startOfDay returns the first instant of date in loc.
+func startOfDay(date time.Time, loc *time.Location) time.Time {
+	t := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, loc)
+	if t.Day() != date.Day() { // midnight was skipped by a clock change
+		t = t.Add(time.Hour)
+	}
+	return t
+}
+
+// listeningStart returns the first bucket's date and the bucket size.
 // ok is false only for range=all when there are no plays yet.
-func listeningStart(conn *sqlite.Conn, rng string, local time.Time, loc *time.Location, modifier string) (start time.Time, bucket string, ok bool, err error) {
+func listeningStart(conn *sqlite.Conn, rng string, today time.Time, loc *time.Location) (start time.Time, bucket string, ok bool, err error) {
 	switch rng {
 	case "7d", "30d", "90d":
 		days, _ := strconv.Atoi(rng[:len(rng)-1])
-		return time.Date(local.Year(), local.Month(), local.Day()-(days-1), 0, 0, 0, 0, loc), "day", true, nil
+		return today.AddDate(0, 0, 1-days), "day", true, nil
 	case "1y":
-		return time.Date(local.Year(), local.Month()-11, 1, 0, 0, 0, 0, loc), "month", true, nil
+		return time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, time.UTC), "month", true, nil
 	}
 	var first string
-	err = sqlitex.ExecuteTransient(conn, `SELECT COALESCE(strftime('%Y-%m', MIN(played_at), ?), '') FROM play_history`,
-		&sqlitex.ExecOptions{Args: []any{modifier}, ResultFunc: func(st *sqlite.Stmt) error { first = st.ColumnText(0); return nil }})
+	err = sqlitex.ExecuteTransient(conn, `SELECT COALESCE(MIN(played_at), '') FROM play_history WHERE datetime(played_at) IS NOT NULL`,
+		&sqlitex.ExecOptions{ResultFunc: func(st *sqlite.Stmt) error { first = st.ColumnText(0); return nil }})
 	if err != nil || first == "" {
 		return time.Time{}, "month", false, err
 	}
-	t, err := time.ParseInLocation("2006-01", first, loc)
-	return t, "month", err == nil, err
+	t, err := time.Parse(playedAtLayout, first)
+	t = t.In(loc)
+	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC), "month", err == nil, err
 }

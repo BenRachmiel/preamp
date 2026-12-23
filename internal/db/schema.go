@@ -1,5 +1,20 @@
 package db
 
+// playHistory is separate because migratePlayHistory recreates the table. seq is
+// the rowid; AUTOINCREMENT keeps a deleted play's number from being reused, which
+// the ListenBrainz cursor and the collector's since= depend on.
+const playHistory = `
+CREATE TABLE IF NOT EXISTS play_history (
+	seq       INTEGER PRIMARY KEY AUTOINCREMENT,
+	id        TEXT NOT NULL UNIQUE,
+	song_id   TEXT NOT NULL REFERENCES song(id),
+	user_id   TEXT NOT NULL,
+	played_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_play_history_played ON play_history(played_at);
+CREATE INDEX IF NOT EXISTS idx_play_history_user_song ON play_history(user_id, song_id);
+`
+
 const schema = `
 CREATE TABLE IF NOT EXISTS artist (
 	id   TEXT PRIMARY KEY,
@@ -42,7 +57,8 @@ CREATE TABLE IF NOT EXISTS song (
 	rg_track_peak REAL,
 	rg_album_gain REAL,
 	rg_album_peak REAL,
-	created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
+	created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now')),
+	fingerprint  TEXT NOT NULL DEFAULT ''  -- of the audio, tags excluded; see scanner
 );
 CREATE INDEX IF NOT EXISTS idx_song_album ON song(album_id);
 CREATE INDEX IF NOT EXISTS idx_song_title ON song(title);
@@ -79,15 +95,7 @@ CREATE TABLE IF NOT EXISTS star (
 );
 CREATE INDEX IF NOT EXISTS idx_star_user_type ON star(user_id, item_type);
 
-CREATE TABLE IF NOT EXISTS play_history (
-	id        TEXT PRIMARY KEY,
-	song_id   TEXT NOT NULL REFERENCES song(id),
-	user_id   TEXT NOT NULL,
-	played_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
-);
-CREATE INDEX IF NOT EXISTS idx_play_history_played ON play_history(played_at);
-CREATE INDEX IF NOT EXISTS idx_play_history_user_song ON play_history(user_id, song_id);
-
+` + playHistory + `
 -- Single-row cursor: the last play_history rowid forwarded to ListenBrainz.
 CREATE TABLE IF NOT EXISTS listenbrainz_cursor (
 	id         INTEGER PRIMARY KEY CHECK (id = 1),

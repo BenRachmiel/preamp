@@ -158,6 +158,31 @@ func TestListeningHourOfDay(t *testing.T) {
 	}
 }
 
+// A fixed offset puts plays on the other side of a DST change in the wrong hour and day.
+func TestListeningZoneFollowsDaylightSaving(t *testing.T) {
+	srv := testServer(t)
+	seedData(t, srv)
+	year := time.Now().Year() - 1
+	// Amsterdam is UTC+1 in January and UTC+2 in July.
+	addPlayAt(t, srv, "s1", "alice", time.Date(year, 1, 31, 22, 30, 0, 0, time.UTC)) // 23:30 on 31 January
+	addPlayAt(t, srv, "s1", "alice", time.Date(year, 7, 31, 22, 30, 0, 0, time.UTC)) // 00:30 on 1 August
+
+	for _, q := range []string{"range=all&zone=Europe/Amsterdam", "range=all&zone=Europe/Amsterdam&tz=0"} {
+		r := listening(t, srv, q)
+		if r.ByHour[23] != 1 || r.ByHour[0] != 1 {
+			t.Errorf("%s: byHour = %v, want one play at 23 and one at 0", q, r.ByHour)
+		}
+		got := map[string]int{}
+		for _, p := range r.Series {
+			got[p.Bucket] = p.Plays
+		}
+		jan, aug := fmt.Sprintf("%d-01", year), fmt.Sprintf("%d-08", year)
+		if r.Series[0].Bucket != jan || got[jan] != 1 || got[aug] != 1 {
+			t.Errorf("%s: series = %+v", q, r.Series)
+		}
+	}
+}
+
 func TestListeningEmptyHistory(t *testing.T) {
 	srv := testServer(t)
 	seedData(t, srv)
@@ -176,7 +201,7 @@ func TestListeningEmptyHistory(t *testing.T) {
 
 func TestListeningRejectsBadInput(t *testing.T) {
 	srv := testServer(t)
-	for _, q := range []string{"range=2d", "range=", "", "range=7d&tz=abc", "range=7d&tz=99999"} {
+	for _, q := range []string{"range=2d", "range=", "", "range=7d&tz=abc", "range=7d&tz=99999", "range=7d&zone=Mars/Olympus", "range=7d&zone=Local"} {
 		if w := adminGet(t, srv, "/admin/listening?"+q, "alice"); w.Code != http.StatusBadRequest {
 			t.Errorf("query %q: status = %d, want 400", q, w.Code)
 		}
