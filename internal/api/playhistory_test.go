@@ -201,3 +201,23 @@ func TestPlayHistoryEmptyResult(t *testing.T) {
 		t.Error("entries should be [], not null")
 	}
 }
+
+func TestScrobbleNowPlayingIsNotAPlay(t *testing.T) {
+	srv := testServer(t, testServerOpts{collectorToken: testCollectorToken})
+	seedData(t, srv)
+
+	// Subsonic clients send submission=false at track start (a now-playing
+	// notification) and submission=true (the default) once the track counts.
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&submission=false")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&submission=true")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s3")
+
+	w := bearerGet(t, srv, "/admin/playhistory", testCollectorToken)
+	resp := decodeJSON[playHistoryResponse](t, w)
+	if len(resp.Entries) != 2 {
+		t.Fatalf("expected 2 plays (now-playing ping must not count), got %d", len(resp.Entries))
+	}
+	if resp.Entries[0].SongID != "s1" || resp.Entries[1].SongID != "s3" {
+		t.Errorf("plays = %q, %q; want s1, s3", resp.Entries[0].SongID, resp.Entries[1].SongID)
+	}
+}

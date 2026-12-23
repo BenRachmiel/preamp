@@ -26,6 +26,13 @@ func (s *Server) handleScrobble(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// submission=false is a now-playing notification, not a play. The spec
+	// defaults submission to true.
+	if r.Form.Get("submission") == "false" {
+		writeOK(w, r)
+		return
+	}
+
 	// Parse optional time params (epoch ms, one per id).
 	times := r.Form["time"]
 
