@@ -623,8 +623,8 @@ var folderArtNames = []string{
 	"front.jpg", "front.png",
 }
 
-// resolveAlbumArt assigns folder art to albums missing cover art and clears
-// stale cover_art paths that no longer exist on disk.
+// resolveAlbumArt points albums at the preferred folder art and clears stale
+// cover_art paths that no longer exist on disk.
 func (s *Scanner) resolveAlbumArt(conn *sqlite.Conn, folderArt map[string]string) error {
 	type albumInfo struct {
 		id       string
@@ -664,13 +664,11 @@ func (s *Scanner) resolveAlbumArt(conn *sqlite.Conn, folderArt map[string]string
 			}
 		}
 
-		if album.coverArt == "" {
-			if artPath, ok := folderArt[album.songDir]; ok {
-				_ = sqlitex.ExecuteTransient(conn, `UPDATE album SET cover_art = ? WHERE id = ?`, &sqlitex.ExecOptions{
-					Args: []any{artPath, album.id},
-				})
-				assigned++
-			}
+		if artPath, ok := folderArt[album.songDir]; ok && artPath != album.coverArt {
+			_ = sqlitex.ExecuteTransient(conn, `UPDATE album SET cover_art = ? WHERE id = ?`, &sqlitex.ExecOptions{
+				Args: []any{artPath, album.id},
+			})
+			assigned++
 		}
 	}
 

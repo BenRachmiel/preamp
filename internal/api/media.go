@@ -222,7 +222,8 @@ func (s *Server) handleGetCoverArt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	// The URL stays the same when the art is replaced, so clients must come back.
+	w.Header().Set("Cache-Control", "public, max-age=3600")
 	http.ServeContent(w, r, servePath, stat.ModTime(), f)
 }
 
@@ -234,8 +235,12 @@ func (s *Server) resizedCoverArt(originalPath string, size int) (string, error) 
 	base := strings.TrimSuffix(filepath.Base(originalPath), filepath.Ext(originalPath))
 	resizedPath := filepath.Join(dir, fmt.Sprintf("%s_%d.jpg", base, size))
 
-	// Return cached version if it exists.
-	if _, err := os.Stat(resizedPath); err == nil {
+	// Return the cached version unless the original has been replaced since.
+	original, err := os.Stat(originalPath)
+	if err != nil {
+		return "", fmt.Errorf("checking original: %w", err)
+	}
+	if cached, err := os.Stat(resizedPath); err == nil && !cached.ModTime().Before(original.ModTime()) {
 		return resizedPath, nil
 	}
 

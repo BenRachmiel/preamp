@@ -94,7 +94,7 @@ func TestGetCoverArtHappyPath(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
 	}
-	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=3600" {
 		t.Errorf("Cache-Control = %q", cc)
 	}
 	if w.Body.String() != "fake-jpeg-data" {
