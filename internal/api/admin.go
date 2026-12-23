@@ -143,9 +143,9 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`INSERT INTO credential (id, username, hashed_api_key, encrypted_password, client_name, legacy_auth, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		&sqlitex.ExecOptions{Args: []any{id, username, hashed, encrypted, req.ClientName, legacyFlag, expiresAt}})
+		`INSERT INTO credential (id, username, hashed_api_key, encrypted_password, client_name, legacy_auth, expires_at, api_key_digest)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		&sqlitex.ExecOptions{Args: []any{id, username, hashed, encrypted, req.ClientName, legacyFlag, expiresAt, auth.KeyDigest(secret)}})
 	put()
 	if err != nil {
 		s.log.Error("insert credential", "err", err)

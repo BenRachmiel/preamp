@@ -57,6 +57,18 @@ service:
   type: ClusterIP
   port: 4533
 
+# -- Restricts the admin port (4534), which trusts the Remote-User header.
+networkPolicy:
+  enabled: true
+  # app.kubernetes.io/name of the pods in this namespace that may reach it.
+  # Empty: none. Add collectors of /admin/playhistory here.
+  adminClients:
+    - rig
+    - gain-downloader
+  # Also deny with a CiliumNetworkPolicy. Needed on Cilium clusters where another
+  # policy already allows all in-cluster traffic.
+  ciliumDeny: false
+
 ingress:
   enabled: false
   className: ""

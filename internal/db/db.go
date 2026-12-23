@@ -74,16 +74,23 @@ func (db *DB) init() error {
 	// Idempotent column migrations — SQLite has no ADD COLUMN IF NOT EXISTS.
 	// Only ignore "duplicate column name" errors; propagate anything else.
 	for _, col := range []string{
-		"file_mtime INTEGER NOT NULL DEFAULT 0",
-		"rg_track_gain REAL",
-		"rg_track_peak REAL",
-		"rg_album_gain REAL",
-		"rg_album_peak REAL",
+		"song ADD COLUMN file_mtime INTEGER NOT NULL DEFAULT 0",
+		"song ADD COLUMN rg_track_gain REAL",
+		"song ADD COLUMN rg_track_peak REAL",
+		"song ADD COLUMN rg_album_gain REAL",
+		"song ADD COLUMN rg_album_peak REAL",
+		"credential ADD COLUMN api_key_digest BLOB",
 	} {
-		if err := sqlitex.ExecuteTransient(conn, "ALTER TABLE song ADD COLUMN "+col, nil); err != nil &&
+		if err := sqlitex.ExecuteTransient(conn, "ALTER TABLE "+col, nil); err != nil &&
 			!strings.Contains(err.Error(), "duplicate column name") {
 			return fmt.Errorf("migration %q: %w", col, err)
 		}
+	}
+
+	// Indexes on migrated columns cannot live in schema, which runs first.
+	if err := sqlitex.ExecuteTransient(conn,
+		"CREATE INDEX IF NOT EXISTS idx_credential_key_digest ON credential(api_key_digest)", nil); err != nil {
+		return fmt.Errorf("indexing key digest: %w", err)
 	}
 
 	if err := upgradeIndex(conn); err != nil {

@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS credential (
 	client_name        TEXT NOT NULL DEFAULT '',
 	legacy_auth        INTEGER NOT NULL DEFAULT 0,
 	expires_at         TEXT,
-	created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
+	created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now')),
+	api_key_digest     BLOB  -- sha256 of a generated secret; NULL: verify with hashed_api_key
 );
 CREATE INDEX IF NOT EXISTS idx_credential_username ON credential(username);
 

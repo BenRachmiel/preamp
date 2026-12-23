@@ -1,0 +1,82 @@
+{{- if .Values.networkPolicy.enabled }}
+# The admin port (4534) trusts the Remote-User header, so only the named pods may
+# reach it. The other ports stay open; the UI sidecar's port 80, which forwards
+# to 4534, is reachable only from inside the pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "preamp.fullname" . }}
+  labels:
+    {{- include "preamp.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "preamp.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: 4533
+          protocol: TCP
+        {{- if .Values.ui.enabled }}
+        - port: 4180
+          protocol: TCP
+        {{- end }}
+    {{- with .Values.networkPolicy.adminClients }}
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: {{ toJson . }}
+      ports:
+        - port: 4534
+          protocol: TCP
+    {{- end }}
+{{- if .Values.networkPolicy.ciliumDeny }}
+---
+# Cilium adds up the allow rules of all policies, so a cluster-wide "allow from
+# cluster" policy makes the NetworkPolicy above ineffective. Deny rules win.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "preamp.fullname" . }}-admin
+  labels:
+    {{- include "preamp.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "preamp.selectorLabels" . | nindent 6 }}
+  ingressDeny:
+    {{- with .Values.networkPolicy.adminClients }}
+    - fromEndpoints:
+        # other namespaces
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [{{ $.Release.Namespace | quote }}]
+        # other pods in this namespace
+        - matchExpressions:
+            - key: app.kubernetes.io/name
+              operator: NotIn
+              values: {{ toJson . }}
+      toPorts: &adminPorts
+        - ports:
+            - port: "4534"
+              protocol: TCP
+            {{- if $.Values.ui.enabled }}
+            - port: "80"
+              protocol: TCP
+            {{- end }}
+    # non-pod sources
+    - fromEntities: [host, remote-node, ingress, world]
+      toPorts: *adminPorts
+    {{- else }}
+    - fromEntities: [all]
+      toPorts:
+        - ports:
+            - port: "4534"
+              protocol: TCP
+    {{- end }}
+{{- end }}
+{{- end }}

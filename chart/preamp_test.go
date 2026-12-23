@@ -1,0 +1,68 @@
+package chart_test
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func render(t *testing.T, set ...string) string {
+	t.Helper()
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	args := []string{"template", "rig", "preamp", "--namespace", "music", "--set", "ui.enabled=false", "--set", "secrets.existingSecret=x"}
+	for _, s := range set {
+		args = append(args, "--set", s)
+	}
+	out, err := exec.Command("helm", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("helm template: %v: %s", err, out)
+	}
+	var policies strings.Builder
+	for _, doc := range strings.Split(string(out), "# Source: ") {
+		if strings.HasPrefix(doc, "preamp/templates/networkpolicy.yaml") {
+			policies.WriteString(doc)
+		}
+	}
+	return policies.String()
+}
+
+func assertContains(t *testing.T, got string, want bool, substrings ...string) {
+	t.Helper()
+	for _, s := range substrings {
+		if strings.Contains(got, s) != want {
+			t.Errorf("contains %q = %v, want %v:\n%s", s, !want, want, got)
+		}
+	}
+}
+
+func TestNetworkPolicyDefault(t *testing.T) {
+	got := render(t)
+	assertContains(t, got, true, "kind: NetworkPolicy", "port: 4533", "port: 4534", `values: ["rig","gain-downloader"]`)
+	assertContains(t, got, false, "port: 4180", "CiliumNetworkPolicy")
+}
+
+func TestNetworkPolicyWithUI(t *testing.T) {
+	got := render(t, "ui.enabled=true", "ui.oauthProxy.issuerURL=https://idp", "ui.oauthProxy.clientID=x",
+		"networkPolicy.ciliumDeny=true")
+	assertContains(t, got, true, "port: 4180", `port: "80"`)
+}
+
+func TestNetworkPolicyCiliumDeny(t *testing.T) {
+	got := render(t, "networkPolicy.ciliumDeny=true")
+	assertContains(t, got, true, "kind: CiliumNetworkPolicy", "ingressDeny:", `values: ["music"]`, `port: "4534"`)
+	assertContains(t, got, false, `port: "4533"`, `port: "80"`)
+}
+
+func TestNetworkPolicyNoAdminClients(t *testing.T) {
+	got := render(t, "networkPolicy.adminClients=null", "networkPolicy.ciliumDeny=true")
+	assertContains(t, got, true, "fromEntities: [all]")
+	assertContains(t, got, false, "port: 4534")
+}
+
+func TestNetworkPolicyDisabled(t *testing.T) {
+	if got := render(t, "networkPolicy.enabled=false"); got != "" {
+		t.Errorf("rendered a policy:\n%s", got)
+	}
+}

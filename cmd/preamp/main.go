@@ -174,7 +174,7 @@ func seedDevCredential(database *db.DB, cfg *config.Config) error {
 	}
 	defer put()
 
-	id := "dev-" + cfg.DevUsername
+	id := auth.DevCredentialPrefix + cfg.DevUsername
 	return sqlitex.ExecuteTransient(conn,
 		`INSERT INTO credential (id, username, hashed_api_key, encrypted_password, client_name, legacy_auth)
 		 VALUES (?, ?, ?, ?, 'dev', 1)

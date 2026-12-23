@@ -103,11 +103,13 @@ Tested with (pickiest first):
 
 Three Subsonic auth methods, checked in order:
 
-1. **API Key** (Open Subsonic) -- `apiKey=<key>`, bcrypt-hashed server-side
+1. **API Key** (Open Subsonic) -- `apiKey=<key>`, stored hashed (bcrypt, plus a SHA-256 lookup digest of the generated secret)
 2. **Token** -- `t=md5(password+salt)&s=salt`, AES-GCM encrypted password
 3. **Legacy** -- `p=<password>`, plaintext or hex-encoded
 
-Credentials are minted via the management UI with configurable TTL (default 7 days), per-client labels, and instant revocation. Rate limited at 10 failures per 5 minutes per IP.
+Credentials are minted via the management UI with configurable TTL (default 7 days), per-client labels, and instant revocation. Failed attempts are limited to 10 per 5 minutes per peer address (forwarding headers are ignored). The limit applies to guessable secrets only: a request presenting a generated secret is always accepted, so clients behind a shared reverse proxy cannot lock each other out.
+
+The admin port trusts the `Remote-User` header. The Helm chart's NetworkPolicy limits it to the rig and gain pods (`networkPolicy.*`); on Cilium clusters that already allow all in-cluster traffic, also set `networkPolicy.ciliumDeny=true`.
 
 ## Management UI
 

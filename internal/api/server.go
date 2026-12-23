@@ -24,6 +24,7 @@ type Server struct {
 	manageHandler http.Handler
 	authFailures  sync.Map // IP → *failureEntry
 	apiKeyCache   sync.Map // sha256(apiKey) [32]byte → *apiKeyCacheEntry
+	bcryptScan    sync.Mutex
 }
 
 func NewServer(cfg *config.Config, database *db.DB, log *slog.Logger) *Server {
