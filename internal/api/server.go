@@ -49,12 +49,21 @@ func (s *Server) SetManageHandler(h http.Handler) {
 }
 
 func (s *Server) wireTopMux() {
-	s.mux = http.NewServeMux()
-	s.mux.Handle("/rest/", s.authMiddleware(s.subsonicMux))
+	s.mux = s.publicMux()
+}
+
+// publicMux routes the public port: the Subsonic API and the management UI.
+func (s *Server) publicMux() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/rest/", s.authMiddleware(s.subsonicMux))
+	// OpenSubsonic requires this endpoint to answer without credentials.
+	mux.Handle("/rest/getOpenSubsonicExtensions", s.subsonicMux)
+	mux.Handle("/rest/getOpenSubsonicExtensions.view", s.subsonicMux)
 	if s.manageHandler != nil {
-		s.mux.Handle("/manage/", s.manageHandler)
-		s.mux.Handle("/manage", s.manageHandler)
+		mux.Handle("/manage/", s.manageHandler)
+		mux.Handle("/manage", s.manageHandler)
 	}
+	return mux
 }
 
 // Handler returns the combined handler (Subsonic + manage) for backward compat.
@@ -64,13 +73,7 @@ func (s *Server) Handler() http.Handler {
 
 // SubsonicHandler returns the handler for the Subsonic API port (:4533).
 func (s *Server) SubsonicHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("/rest/", s.authMiddleware(s.subsonicMux))
-	if s.manageHandler != nil {
-		mux.Handle("/manage/", s.manageHandler)
-		mux.Handle("/manage", s.manageHandler)
-	}
-	return s.loggingMiddleware(s.maxBodyMiddleware(mux))
+	return s.loggingMiddleware(s.maxBodyMiddleware(s.publicMux()))
 }
 
 // AdminHandler returns the handler for the admin API port (:4534).

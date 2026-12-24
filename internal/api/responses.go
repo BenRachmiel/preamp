@@ -12,12 +12,18 @@ const (
 	ServerName = "preamp"
 )
 
+// ServerVersion is reported to clients. Image builds set it with -ldflags.
+var ServerVersion = "dev"
+
 // SubsonicResponse is the top-level envelope for all Subsonic API responses.
 type SubsonicResponse struct {
 	XMLName xml.Name `xml:"http://subsonic.org/restapi subsonic-response" json:"-"`
 	Status  string   `xml:"status,attr" json:"status"`
 	Version string   `xml:"version,attr" json:"version"`
 	Type    string   `xml:"type,attr" json:"type"`
+	// OpenSubsonic: required on every response.
+	ServerVersion string `xml:"serverVersion,attr" json:"serverVersion"`
+	OpenSubsonic  bool   `xml:"openSubsonic,attr" json:"openSubsonic"`
 
 	// Embedded response bodies — only one should be set per response.
 	Error              *APIError              `xml:"error,omitempty" json:"error,omitempty"`
@@ -283,19 +289,19 @@ type LyricLine struct {
 
 func ok() SubsonicResponse {
 	return SubsonicResponse{
-		Status:  "ok",
-		Version: APIVersion,
-		Type:    ServerName,
+		Status:        "ok",
+		Version:       APIVersion,
+		Type:          ServerName,
+		ServerVersion: ServerVersion,
+		OpenSubsonic:  true,
 	}
 }
 
 func errResponse(code int, msg string) SubsonicResponse {
-	return SubsonicResponse{
-		Status:  "failed",
-		Version: APIVersion,
-		Type:    ServerName,
-		Error:   &APIError{Code: code, Message: msg},
-	}
+	resp := ok()
+	resp.Status = "failed"
+	resp.Error = &APIError{Code: code, Message: msg}
+	return resp
 }
 
 // jsonWrapper handles the non-standard {"subsonic-response": ...} JSON wrapping.
