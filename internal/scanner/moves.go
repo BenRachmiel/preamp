@@ -64,21 +64,23 @@ type songRow struct {
 	id, path, albumID, artistID, suffix, title, fingerprint string
 	mtime, size                                             int64
 	duration, track, disc                                   int
+	albumArtistID                                           string
 }
 
 // loadSongs returns every indexed song by path.
 func loadSongs(conn *sqlite.Conn) (map[string]songRow, error) {
 	songs := make(map[string]songRow)
 	err := sqlitex.ExecuteTransient(conn, `
-		SELECT id, path, album_id, artist_id, suffix, title, fingerprint,
-		       file_mtime, size, duration, track, disc
-		FROM song`, &sqlitex.ExecOptions{
+		SELECT s.id, s.path, s.album_id, s.artist_id, s.suffix, s.title, s.fingerprint,
+		       s.file_mtime, s.size, s.duration, s.track, s.disc, al.artist_id
+		FROM song s JOIN album al ON al.id = s.album_id`, &sqlitex.ExecOptions{
 		ResultFunc: func(st *sqlite.Stmt) error {
 			songs[st.ColumnText(1)] = songRow{
 				id: st.ColumnText(0), path: st.ColumnText(1), albumID: st.ColumnText(2), artistID: st.ColumnText(3),
 				suffix: st.ColumnText(4), title: st.ColumnText(5), fingerprint: st.ColumnText(6),
 				mtime: st.ColumnInt64(7), size: st.ColumnInt64(8),
 				duration: st.ColumnInt(9), track: st.ColumnInt(10), disc: st.ColumnInt(11),
+				albumArtistID: st.ColumnText(12),
 			}
 			return nil
 		},
@@ -233,7 +235,8 @@ func carryAnnotations(conn *sqlite.Conn, changes remap) error {
 		{changes.albums, "album", `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM song WHERE album_id = ?1)`, true},
 		// The placeholder is not an artist anyone meant to star.
 		{changes.artists, "artist", `SELECT 1 FROM artist WHERE id = ?1 AND name != '` + unknownArtist + `'
-			AND NOT EXISTS (SELECT 1 FROM song WHERE artist_id = ?1)`, false},
+			AND NOT EXISTS (SELECT 1 FROM song WHERE artist_id = ?1)
+			AND NOT EXISTS (SELECT 1 FROM song s JOIN album al ON al.id = s.album_id WHERE al.artist_id = ?1)`, false},
 	} {
 		for from, tos := range kind.ids {
 			if len(tos) != 1 {

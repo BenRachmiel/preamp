@@ -17,15 +17,16 @@ import (
 
 // id3Tags holds the text metadata extracted from an ID3v2 tag.
 type id3Tags struct {
-	title   string
-	artist  string
-	album   string
-	genre   string
-	year    int
-	track   int
-	disc    int
-	rg      replayGain
-	tagSize int64 // total tag size including header (offset where audio begins)
+	title       string
+	artist      string
+	albumArtist string
+	album       string
+	genre       string
+	year        int
+	track       int
+	disc        int
+	rg          replayGain
+	tagSize     int64 // total tag size including header (offset where audio begins)
 }
 
 // replayGain holds the ReplayGain values of a track. A nil field was absent
@@ -456,10 +457,10 @@ func parseFinite(s string) *float64 {
 func wantTextFrame(id string, major byte) bool {
 	switch id {
 	// v2.3/v2.4 frame IDs
-	case "TIT2", "TPE1", "TALB", "TCON", "TRCK", "TPOS", "TDRC", "TYER", "TXXX":
+	case "TIT2", "TPE1", "TPE2", "TALB", "TCON", "TRCK", "TPOS", "TDRC", "TYER", "TXXX":
 		return true
 	// v2.2 frame IDs
-	case "TT2", "TP1", "TAL", "TCO", "TRK", "TPA", "TYE", "TXX":
+	case "TT2", "TP1", "TP2", "TAL", "TCO", "TRK", "TPA", "TYE", "TXX":
 		return major == 2
 	}
 	return false
@@ -475,6 +476,8 @@ func applyTag(tags *id3Tags, id, val string, major byte) {
 		tags.title = val
 	case "TPE1", "TP1":
 		tags.artist = val
+	case "TPE2", "TP2":
+		tags.albumArtist = val
 	case "TALB", "TAL":
 		tags.album = val
 	case "TCON", "TCO":

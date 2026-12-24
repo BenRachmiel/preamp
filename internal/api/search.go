@@ -40,7 +40,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 		artistSQL = `
 			SELECT a.id, a.name, COUNT(al.id) as album_count
 			FROM artist a
-			LEFT JOIN album al ON al.artist_id = a.id
+			JOIN album al ON al.artist_id = a.id
 			GROUP BY a.id
 			ORDER BY a.name COLLATE NOCASE
 			LIMIT ? OFFSET ?`
@@ -49,7 +49,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 		artistSQL = `
 			SELECT a.id, a.name, COUNT(al.id) as album_count
 			FROM artist a
-			LEFT JOIN album al ON al.artist_id = a.id
+			JOIN album al ON al.artist_id = a.id
 			WHERE a.name LIKE ?
 			GROUP BY a.id
 			ORDER BY a.name COLLATE NOCASE

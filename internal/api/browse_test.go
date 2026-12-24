@@ -1,6 +1,12 @@
 package api
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"zombiezen.com/go/sqlite/sqlitex"
+)
 
 func TestGetArtists(t *testing.T) {
 	srv := testServer(t)
@@ -234,5 +240,47 @@ func TestGetGenresEmpty(t *testing.T) {
 	genreList := genres["genre"].([]any)
 	if len(genreList) != 0 {
 		t.Errorf("expected empty genres, got %d", len(genreList))
+	}
+}
+
+func TestPerformerWithoutAlbumsIsNotListed(t *testing.T) {
+	srv := testServer(t)
+	seedData(t, srv)
+	exec(t, srv, `INSERT INTO artist (id, name) VALUES ('art3', 'Guest')`)
+
+	for _, url := range []string{"/rest/getArtists?", "/rest/search3?query=Guest", "/rest/search3?query="} {
+		body, err := json.Marshal(getJSON(t, srv, url))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(body), `"art3"`) {
+			t.Errorf("%s lists a performer with no albums", url)
+		}
+	}
+}
+
+// A missing disc number means disc 1.
+func TestGetAlbumOrdersByDisc(t *testing.T) {
+	srv := testServer(t)
+	seedData(t, srv)
+	exec(t, srv, `UPDATE song SET disc = 2, track = 1 WHERE id = 's1'`)
+	exec(t, srv, `UPDATE song SET disc = 0, track = 2 WHERE id = 's2'`)
+
+	album := getJSON(t, srv, "/rest/getAlbum?id=alb1")["album"].(map[string]any)
+	songs := album["song"].([]any)
+	if first := songs[0].(map[string]any)["id"]; first != "s2" {
+		t.Errorf("first song = %v, want s2", first)
+	}
+}
+
+func exec(t *testing.T, srv *Server, sql string) {
+	t.Helper()
+	conn, put, err := srv.db.WriteConn()
+	if err != nil {
+		t.Fatalf("WriteConn: %v", err)
+	}
+	defer put()
+	if err := sqlitex.ExecuteTransient(conn, sql, nil); err != nil {
+		t.Fatalf("%s: %v", sql, err)
 	}
 }

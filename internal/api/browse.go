@@ -23,7 +23,7 @@ func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
 	err = sqlitex.ExecuteTransient(conn, `
 		SELECT a.id, a.name, COUNT(al.id) as album_count
 		FROM artist a
-		LEFT JOIN album al ON al.artist_id = a.id
+		JOIN album al ON al.artist_id = a.id
 		GROUP BY a.id
 		ORDER BY a.name COLLATE NOCASE
 	`, &sqlitex.ExecOptions{
@@ -167,7 +167,7 @@ func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
 		JOIN artist a ON a.id = s.artist_id
 		JOIN album al ON al.id = s.album_id
 		WHERE s.album_id = ?
-		ORDER BY s.disc, s.track
+		ORDER BY MAX(COALESCE(s.disc, 0), 1), s.track, s.path
 	`, &sqlitex.ExecOptions{
 		Args: []any{id},
 		ResultFunc: func(stmt *sqlite.Stmt) error {

@@ -382,6 +382,7 @@ type trackInfo struct {
 	fileMtime   int64 // stat ModTime().UnixNano()
 	title       string
 	artist      string
+	albumArtist string
 	album       string
 	genre       string
 	year        int
@@ -430,6 +431,7 @@ func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo,
 		if ok {
 			info.title = tags.title
 			info.artist = tags.artist
+			info.albumArtist = tags.albumArtist
 			info.album = tags.album
 			info.genre = tags.genre
 			info.year = tags.year
@@ -444,6 +446,7 @@ func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo,
 		if tagErr == nil {
 			info.title = meta.Title()
 			info.artist = meta.Artist()
+			info.albumArtist = meta.AlbumArtist()
 			info.album = meta.Album()
 			info.genre = meta.Genre()
 			info.year = meta.Year()
@@ -460,6 +463,9 @@ func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo,
 	}
 	if info.artist == "" {
 		info.artist = unknownArtist
+	}
+	if info.albumArtist == "" {
+		info.albumArtist = info.artist
 	}
 	if info.album == "" {
 		info.album = filepath.Base(filepath.Dir(path))
@@ -491,24 +497,34 @@ func (s *Scanner) insertBatch(conn *sqlite.Conn, tracks []trackInfo, known map[s
 
 	// Cache artist/album IDs to avoid repeated lookups within batch.
 	artistIDs := make(map[string]string) // artist name → id
-	albumIDs := make(map[string]string)  // "artist\x00album" → id
+	albumIDs := make(map[string]string)  // "album artist\x00album" → id
+	artist := func(name string) (string, error) {
+		if id, ok := artistIDs[name]; ok {
+			return id, nil
+		}
+		id, err := s.upsertArtist(conn, name)
+		if err != nil {
+			return "", err
+		}
+		artistIDs[name] = id
+		return id, nil
+	}
 
 	for _, t := range tracks {
-		// Upsert artist.
-		artistID, ok := artistIDs[t.artist]
-		if !ok {
-			artistID, err = s.upsertArtist(conn, t.artist)
-			if err != nil {
-				return err
-			}
-			artistIDs[t.artist] = artistID
+		artistID, err := artist(t.artist)
+		if err != nil {
+			return err
+		}
+		albumArtistID, err := artist(t.albumArtist)
+		if err != nil {
+			return err
 		}
 
 		// Upsert album.
-		albumKey := t.artist + "\x00" + t.album
+		albumKey := t.albumArtist + "\x00" + t.album
 		albumID, ok := albumIDs[albumKey]
 		if !ok {
-			albumID, err = s.upsertAlbum(conn, artistID, t.album, t.year, t.genre)
+			albumID, err = s.upsertAlbum(conn, albumArtistID, t.album, t.year, t.genre)
 			if err != nil {
 				return err
 			}
@@ -518,6 +534,7 @@ func (s *Scanner) insertBatch(conn *sqlite.Conn, tracks []trackInfo, known map[s
 		if old, ok := known[t.path]; ok {
 			changes.albums.add(old.albumID, albumID)
 			changes.artists.add(old.artistID, artistID)
+			changes.artists.add(old.albumArtistID, albumArtistID)
 			// A moved song: repoint its row so the upsert updates it.
 			if old.path != t.path {
 				if err = sqlitex.ExecuteTransient(conn, `UPDATE song SET path = ? WHERE id = ?`,
@@ -755,7 +772,7 @@ func (s *Scanner) deleteSongs(conn *sqlite.Conn, paths []string) error {
 	return nil
 }
 
-// deleteOrphans removes albums with no songs and artists with no albums.
+// deleteOrphans removes albums with no songs, and artists with neither songs nor albums.
 func (s *Scanner) deleteOrphans(conn *sqlite.Conn, changes remap) (err error) {
 	endFn, err := sqlitex.ImmediateTransaction(conn)
 	if err != nil {
@@ -771,7 +788,8 @@ func (s *Scanner) deleteOrphans(conn *sqlite.Conn, changes remap) (err error) {
 		return err
 	}
 	return sqlitex.ExecuteTransient(conn,
-		`DELETE FROM artist WHERE id NOT IN (SELECT DISTINCT artist_id FROM album)`, nil)
+		`DELETE FROM artist WHERE id NOT IN (SELECT artist_id FROM album)
+			AND id NOT IN (SELECT artist_id FROM song)`, nil)
 }
 
 func (s *Scanner) rebuildFTS(conn *sqlite.Conn) error {

@@ -158,7 +158,7 @@ func migratePlayHistory(conn *sqlite.Conn) (err error) {
 
 // readerVersion is bumped when the tag reader starts reading existing files
 // differently, so that the next scan re-reads files that have not changed.
-const readerVersion = 2
+const readerVersion = 3
 
 func upgradeIndex(conn *sqlite.Conn) error {
 	var version int
