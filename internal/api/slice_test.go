@@ -440,3 +440,52 @@ func TestSliceViaServer(t *testing.T) {
 		}
 	})
 }
+
+// A CBR file has a seek table too, but it is only accurate to 1/256 of the file.
+func TestSliceCBRStartsOnTime(t *testing.T) {
+	const (
+		frames    = 11484 // 300 s
+		frameSize = 417
+		frameSecs = 1152.0 / 44100
+	)
+	data := bytes.Replace(buildVBRMP3(t, frames), []byte("Xing"), []byte("Info"), 1)
+	for i := 1; i < frames; i++ { // number the frames, to tell where a slice begins
+		binary.BigEndian.PutUint32(data[i*frameSize+4:], uint32(i))
+	}
+	path := t.TempDir() + "/cbr.mp3"
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer f.Close()
+
+	for _, start := range []float64{1, 61.7, 150, 222.2, 298} {
+		w := httptest.NewRecorder()
+		if !sliceMP3(w, f, int64(len(data)), "audio/mpeg", start, 1.5) {
+			t.Fatalf("start %v: not sliced", start)
+		}
+		body := w.Body.Bytes()
+		sync := bytes.Index(body, []byte{0xFF, 0xFB, 0x90, 0x00})
+		if sync < 0 {
+			t.Fatalf("start %v: no frame in the slice", start)
+		}
+		got := float64(binary.BigEndian.Uint32(body[sync+4:])) * frameSecs
+		if diff := got - start; diff < -0.06 || diff > 0.06 {
+			t.Errorf("start %v: slice begins at %.2f s", start, got)
+		}
+	}
+}
+
+func TestTOCLookupCoversTheLastPercent(t *testing.T) {
+	var toc [100]byte
+	for i := range toc {
+		toc[i] = byte(i * 256 / 100)
+	}
+	const size = 1_000_000
+	if got := tocLookup(toc, size, 0.995); got < 993_000 || got > 997_000 {
+		t.Errorf("offset at 99.5%% = %d of %d", got, size)
+	}
+}

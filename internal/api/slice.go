@@ -35,6 +35,7 @@ type mp3FrameInfo struct {
 	totalDuration   float64 // seconds
 	toc             [100]byte
 	hasTOC          bool
+	cbr             bool  // the header is marked "Info" rather than "Xing"
 	audioBytes      int64 // fileSize - audioStart
 }
 
@@ -117,6 +118,7 @@ func parseMP3Info(f *os.File, fileSize int64) (mp3FrameInfo, error) {
 		if xingIdx := i + xingOff; xingIdx+12 <= len(chunk) {
 			tag := string(chunk[xingIdx : xingIdx+4])
 			if tag == "Xing" || tag == "Info" {
+				info.cbr = tag == "Info"
 				flags := binary.BigEndian.Uint32(chunk[xingIdx+4 : xingIdx+8])
 				if flags&0x01 != 0 { // frames field present
 					info.totalFrames = int(binary.BigEndian.Uint32(chunk[xingIdx+8 : xingIdx+12]))
@@ -161,12 +163,12 @@ func tocLookup(toc [100]byte, audioBytes int64, fraction float64) int64 {
 	}
 	idx := fraction * 100
 	i := int(idx)
-	if i >= 99 {
-		return int64(float64(toc[99]) / 256.0 * float64(audioBytes))
-	}
 	frac := idx - float64(i)
 	a := float64(toc[i])
-	b := float64(toc[i+1])
+	b := 256.0 // the end of the file
+	if i < 99 {
+		b = float64(toc[i+1])
+	}
 	pos := (a + frac*(b-a)) / 256.0
 	return int64(pos * float64(audioBytes))
 }
@@ -189,7 +191,12 @@ func sliceMP3(w http.ResponseWriter, f *os.File, fileSize int64, contentType str
 
 	var startByte, endByte int64
 
-	if info.hasTOC && info.totalDuration > 0 {
+	if info.cbr && info.totalDuration > 0 {
+		// Exact, where the TOC is only good to 1/256 of the file.
+		bytesPerSec := float64(info.audioBytes) / info.totalDuration
+		startByte = info.audioStart + int64(startTime*bytesPerSec)
+		endByte = info.audioStart + int64(endTime*bytesPerSec)
+	} else if info.hasTOC && info.totalDuration > 0 {
 		// VBR with TOC — interpolate byte positions.
 		startByte = info.audioStart + tocLookup(info.toc, info.audioBytes, startTime/info.totalDuration)
 		endByte = info.audioStart + tocLookup(info.toc, info.audioBytes, endTime/info.totalDuration)
