@@ -18,7 +18,7 @@ func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
 	}
 	defer put()
 
-	indexMap := make(map[string][]ArtistID3)
+	var all []ArtistID3
 
 	err = sqlitex.ExecuteTransient(conn, `
 		SELECT a.id, a.name, COUNT(al.id) as album_count
@@ -28,13 +28,11 @@ func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
 		ORDER BY a.name COLLATE NOCASE
 	`, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			artist := ArtistID3{
+			all = append(all, ArtistID3{
 				ID:         stmt.ColumnText(0),
 				Name:       stmt.ColumnText(1),
 				AlbumCount: stmt.ColumnInt(2),
-			}
-			letter := indexLetter(artist.Name)
-			indexMap[letter] = append(indexMap[letter], artist)
+			})
 			return nil
 		},
 	})
@@ -43,6 +41,13 @@ func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	annotateArtists(conn, usernameFromRequest(r), all)
+
+	indexMap := make(map[string][]ArtistID3)
+	for _, artist := range all {
+		letter := indexLetter(artist.Name)
+		indexMap[letter] = append(indexMap[letter], artist)
+	}
 	indices := []IndexID3{}
 	for letter, artists := range indexMap {
 		indices = append(indices, IndexID3{Name: letter, Artists: artists})
@@ -107,6 +112,13 @@ func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	artist.AlbumCount = len(artist.Albums)
+
+	username := usernameFromRequest(r)
+	annotateAlbums(conn, username, artist.Albums)
+	self := []ArtistID3{{ID: artist.ID}}
+	annotateArtists(conn, username, self)
+	artist.Annotations = self[0].Annotations
+
 	resp := ok()
 	resp.Artist = &artist
 	writeResponse(w, r, resp)
@@ -182,7 +194,10 @@ func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
 	}
 
 	username := usernameFromRequest(r)
-	decorateRatings(conn, username, album.Songs)
+	annotateSongs(conn, username, album.Songs)
+	self := []AlbumID3{{ID: album.ID}}
+	annotateAlbums(conn, username, self)
+	album.Annotations = self[0].Annotations
 
 	resp := ok()
 	resp.Album = &album
@@ -230,7 +245,7 @@ func (s *Server) handleGetSong(w http.ResponseWriter, r *http.Request) {
 
 	username := usernameFromRequest(r)
 	songs := []SongID3{song}
-	decorateRatings(conn, username, songs)
+	annotateSongs(conn, username, songs)
 	song = songs[0]
 
 	resp := ok()

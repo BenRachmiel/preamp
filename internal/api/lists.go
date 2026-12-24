@@ -146,6 +146,8 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	annotateAlbums(conn, usernameFromRequest(r), albums)
+
 	resp := ok()
 	resp.AlbumList2 = &AlbumList2{Albums: albums}
 	writeResponse(w, r, resp)
@@ -187,7 +189,7 @@ func (s *Server) handleGetRandomSongs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	username := usernameFromRequest(r)
-	decorateRatings(conn, username, songs)
+	annotateSongs(conn, username, songs)
 
 	resp := ok()
 	resp.RandomSongs = &RandomSongs{Songs: songs}
@@ -283,7 +285,9 @@ func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	decorateRatings(conn, username, result.Songs)
+	annotateSongs(conn, username, result.Songs)
+	annotateAlbums(conn, username, result.Albums)
+	annotateArtists(conn, username, result.Artists)
 
 	resp := ok()
 	resp.Starred2 = &result
@@ -335,7 +339,7 @@ func (s *Server) handleGetSongsByGenre(w http.ResponseWriter, r *http.Request) {
 	}
 
 	username := usernameFromRequest(r)
-	decorateRatings(conn, username, songs)
+	annotateSongs(conn, username, songs)
 
 	resp := ok()
 	resp.SongsByGenre = &SongsByGenre{Songs: songs}

@@ -85,17 +85,25 @@ type IndexID3 struct {
 	Artists []ArtistID3 `xml:"artist" json:"artist"`
 }
 
+// Annotations is what the requesting user has attached to an item.
+type Annotations struct {
+	Starred    string `xml:"starred,attr,omitempty" json:"starred,omitempty"` // when it was starred
+	UserRating int    `xml:"userRating,attr,omitempty" json:"userRating,omitempty"`
+}
+
 type ArtistID3 struct {
 	ID         string `xml:"id,attr" json:"id"`
 	Name       string `xml:"name,attr" json:"name"`
 	AlbumCount int    `xml:"albumCount,attr" json:"albumCount"`
 	CoverArt   string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
+	Annotations
 }
 
 type ArtistWithAlbumsID3 struct {
 	ID         string     `xml:"id,attr" json:"id"`
 	Name       string     `xml:"name,attr" json:"name"`
 	AlbumCount int        `xml:"albumCount,attr" json:"albumCount"`
+	Annotations
 	Albums     []AlbumID3 `xml:"album" json:"album"`
 }
 
@@ -110,6 +118,7 @@ type AlbumID3 struct {
 	Year      int    `xml:"year,attr,omitempty" json:"year,omitempty"`
 	Genre     string `xml:"genre,attr,omitempty" json:"genre,omitempty"`
 	Created   string `xml:"created,attr,omitempty" json:"created,omitempty"`
+	Annotations
 }
 
 type AlbumWithSongsID3 struct {
@@ -123,6 +132,7 @@ type AlbumWithSongsID3 struct {
 	Year      int      `xml:"year,attr,omitempty" json:"year,omitempty"`
 	Genre     string   `xml:"genre,attr,omitempty" json:"genre,omitempty"`
 	Created   string   `xml:"created,attr,omitempty" json:"created,omitempty"`
+	Annotations
 	Songs     []SongID3 `xml:"song" json:"song"`
 }
 
@@ -145,7 +155,7 @@ type SongID3 struct {
 	Path        string `xml:"path,attr,omitempty" json:"path,omitempty"`
 	CoverArt    string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
 	Type        string `xml:"type,attr,omitempty" json:"type,omitempty"`
-	UserRating  int    `xml:"userRating,attr,omitempty" json:"userRating,omitempty"`
+	Annotations
 	// OpenSubsonic: always present on a song, possibly empty.
 	ReplayGain *ReplayGain `xml:"replayGain" json:"replayGain"`
 }

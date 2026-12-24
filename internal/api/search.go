@@ -151,7 +151,9 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 	}
 
 	username := usernameFromRequest(r)
-	decorateRatings(conn, username, result.Songs)
+	annotateSongs(conn, username, result.Songs)
+	annotateAlbums(conn, username, result.Albums)
+	annotateArtists(conn, username, result.Artists)
 
 	resp := ok()
 	resp.SearchResult3 = &result

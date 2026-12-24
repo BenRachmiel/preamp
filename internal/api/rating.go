@@ -1,11 +1,8 @@
 package api
 
 import (
-	"log/slog"
 	"net/http"
-	"strings"
 
-	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
@@ -50,38 +47,4 @@ func (s *Server) handleSetRating(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeOK(w, r)
-}
-
-// decorateRatings stamps UserRating onto songs for the given user.
-func decorateRatings(conn *sqlite.Conn, username string, songs []SongID3) {
-	if username == "" || len(songs) == 0 {
-		return
-	}
-
-	placeholders := strings.Repeat(",?", len(songs))[1:]
-	args := make([]any, 0, 1+len(songs))
-	args = append(args, username)
-	for i := range songs {
-		args = append(args, songs[i].ID)
-	}
-
-	ratings := make(map[string]int, len(songs))
-	if err := sqlitex.ExecuteTransient(conn,
-		`SELECT item_id, rating FROM rating WHERE user_id = ? AND item_id IN (`+placeholders+`)`,
-		&sqlitex.ExecOptions{
-			Args: args,
-			ResultFunc: func(stmt *sqlite.Stmt) error {
-				ratings[stmt.ColumnText(0)] = stmt.ColumnInt(1)
-				return nil
-			},
-		}); err != nil {
-		slog.Warn("decorateRatings query failed", "err", err)
-		return
-	}
-
-	for i := range songs {
-		if r, ok := ratings[songs[i].ID]; ok {
-			songs[i].UserRating = r
-		}
-	}
 }

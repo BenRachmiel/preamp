@@ -154,7 +154,7 @@ func (s *Server) handleGetTopSongs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	username := usernameFromRequest(r)
-	decorateRatings(conn, username, songs)
+	annotateSongs(conn, username, songs)
 
 	resp := ok()
 	resp.TopSongs = &TopSongs{Songs: songs}

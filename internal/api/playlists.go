@@ -137,7 +137,7 @@ func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
 	pl.Duration = totalDuration
 
 	username := usernameFromRequest(r)
-	decorateRatings(conn, username, pl.Songs)
+	annotateSongs(conn, username, pl.Songs)
 
 	resp := ok()
 	resp.Playlist = &pl
@@ -290,7 +290,7 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	pl.Duration = totalDuration
 
-	decorateRatings(conn, username, pl.Songs)
+	annotateSongs(conn, username, pl.Songs)
 
 	resp := ok()
 	resp.Playlist = &pl
