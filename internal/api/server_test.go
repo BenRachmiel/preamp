@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,5 +47,20 @@ func TestMaxBodyReaderAllowsNormalRequest(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", w.Code)
+	}
+}
+
+func TestRequestLogOmitsCredentials(t *testing.T) {
+	srv := testServer(t)
+	var logged bytes.Buffer
+	srv.log = slog.New(slog.NewTextHandler(&logged, nil))
+
+	get(t, srv, "/rest/ping?u=alice&p=SECRET1&apiKey=SECRET2&t=SECRET3&s=SECRET4")
+
+	if strings.Contains(logged.String(), "SECRET") {
+		t.Errorf("credentials in the log: %s", logged.String())
+	}
+	if !strings.Contains(logged.String(), "u=alice") {
+		t.Errorf("username missing from the log: %s", logged.String())
 	}
 }

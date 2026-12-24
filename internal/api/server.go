@@ -106,12 +106,15 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// redactQuery hides the credentials in a query. The token and salt of token auth
+// count: together they log in as well as the password does.
 func redactQuery(q url.Values) string {
 	redacted := make(url.Values, len(q))
 	for k, v := range q {
-		if k == "p" || k == "apiKey" {
+		switch k {
+		case "p", "apiKey", "t", "s":
 			redacted[k] = []string{"***"}
-		} else {
+		default:
 			redacted[k] = v
 		}
 	}
