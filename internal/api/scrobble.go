@@ -48,6 +48,7 @@ func (s *Server) handleScrobble(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recorded := 0
 	for i, songID := range ids {
 		playedAt := time.Now().UTC().Format("2006-01-02T15:04:05")
 		if i < len(times) {
@@ -56,13 +57,20 @@ func (s *Server) handleScrobble(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		err := sqlitex.ExecuteTransient(conn,
-			`INSERT INTO play_history (id, song_id, user_id, played_at) VALUES (?, ?, ?, ?)`,
-			&sqlitex.ExecOptions{Args: []any{db.NewID(), songID, username, playedAt}})
+			`INSERT INTO play_history (id, song_id, user_id, played_at)
+			 SELECT ?, id, ?, ? FROM song WHERE id = ?`,
+			&sqlitex.ExecOptions{Args: []any{db.NewID(), username, playedAt, songID}})
 		if err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 			writeError(w, r, 0, "database error")
 			return
 		}
+		if conn.Changes() == 0 {
+			// Deleted since it was played. The other plays still count.
+			s.log.Warn("play of an unknown song", "song", songID, "user", username)
+			continue
+		}
+		recorded++
 	}
 
 	if err := sqlitex.ExecuteTransient(conn, "COMMIT", nil); err != nil {
@@ -70,5 +78,9 @@ func (s *Server) handleScrobble(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if recorded == 0 {
+		writeError(w, r, 70, "song not found")
+		return
+	}
 	writeOK(w, r)
 }
