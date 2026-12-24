@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"testing"
 )
 
@@ -233,5 +234,37 @@ func TestCreatePlaylistOverwrite(t *testing.T) {
 	}
 	if songs[0].(map[string]any)["title"] != "Buddy Holly" {
 		t.Errorf("song = %v, want Buddy Holly", songs[0].(map[string]any)["title"])
+	}
+}
+
+func TestPlaylistChangesRequireOwnership(t *testing.T) {
+	for name, path := range map[string]string{
+		"overwrite": "/rest/createPlaylist?songId=s3&playlistId=",
+		"rename":    "/rest/updatePlaylist?name=Mine&playlistId=",
+		"remove":    "/rest/updatePlaylist?songIndexToRemove=0&playlistId=",
+		"add":       "/rest/updatePlaylist?songIdToAdd=s3&playlistId=",
+		"delete":    "/rest/deletePlaylist?id=",
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := testServer(t)
+			seedData(t, srv)
+			created := getJSON(t, srv, "/rest/createPlaylist?u=alice&name=AlicePlaylist&songId=s1&songId=s2")
+			id := created["playlist"].(map[string]any)["id"].(string)
+			before := getJSON(t, srv, "/rest/getPlaylist?u=alice&id="+id)
+
+			for _, target := range []string{id, "nonexistent"} {
+				resp := getJSON(t, srv, path+target+"&u=bob")
+				if resp["status"] != "failed" {
+					t.Fatalf("playlist %s: status = %v, want failed", target, resp["status"])
+				}
+				if code := resp["error"].(map[string]any)["code"]; code != 70.0 {
+					t.Errorf("playlist %s: error code = %v, want 70", target, code)
+				}
+			}
+
+			if after := getJSON(t, srv, "/rest/getPlaylist?u=alice&id="+id); !reflect.DeepEqual(before, after) {
+				t.Errorf("playlist changed:\nbefore %v\nafter  %v", before, after)
+			}
+		})
 	}
 }

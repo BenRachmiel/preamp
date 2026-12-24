@@ -178,6 +178,10 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	defer put()
 
+	if playlistID != "" && !requireOwnPlaylist(w, r, conn, playlistID, username) {
+		return
+	}
+
 	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
 		writeError(w, r, 0, "database error")
 		return
@@ -317,6 +321,10 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	defer put()
 
+	if !requireOwnPlaylist(w, r, conn, playlistID, username) {
+		return
+	}
+
 	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
 		writeError(w, r, 0, "database error")
 		return
@@ -444,6 +452,10 @@ func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	defer put()
 
+	if !requireOwnPlaylist(w, r, conn, id, username) {
+		return
+	}
+
 	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
 		writeError(w, r, 0, "database error")
 		return
@@ -474,6 +486,24 @@ func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeOK(w, r)
+}
+
+// requireOwnPlaylist reports whether the playlist exists and belongs to the user,
+// writing the error response if not.
+func requireOwnPlaylist(w http.ResponseWriter, r *http.Request, conn *sqlite.Conn, playlistID, username string) bool {
+	found := false
+	err := sqlitex.ExecuteTransient(conn, `SELECT 1 FROM playlist WHERE id = ? AND user_id = ?`, &sqlitex.ExecOptions{
+		Args:       []any{playlistID, username},
+		ResultFunc: func(*sqlite.Stmt) error { found = true; return nil },
+	})
+	if err != nil {
+		writeError(w, r, 0, "database error")
+		return false
+	}
+	if !found {
+		writeError(w, r, 70, "playlist not found")
+	}
+	return found
 }
 
 // resequencePlaylist renumbers positions to be contiguous starting from 0.
