@@ -136,7 +136,11 @@ func (s *Server) songFile(id string) (path, contentType string, err error) {
 	return path, contentType, err
 }
 
-const coverArtPrefix = "al-"
+// Cover art IDs are these prefixes followed by an album or artist ID.
+const (
+	coverArtPrefix  = "al-"
+	artistArtPrefix = "ar-"
+)
 
 const (
 	minCoverArtSize = 32
@@ -150,10 +154,7 @@ func (s *Server) handleGetCoverArt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Cover art IDs are album IDs or "al-{albumID}" prefixed.
-	albumID := strings.TrimPrefix(id, coverArtPrefix)
-
-	coverPath, err := s.albumCover(albumID)
+	coverPath, err := s.coverPath(id)
 	if err != nil || coverPath == "" {
 		http.NotFound(w, r)
 		return
@@ -221,16 +222,22 @@ type pictureReader struct{ *bytes.Reader }
 
 func (pictureReader) Close() error { return nil }
 
-// albumCover looks up the path of an album's cover, which is empty if it has none.
-func (s *Server) albumCover(albumID string) (path string, err error) {
+// coverPath looks up the art with the given ID, which is empty if there is none.
+// An ID without a prefix is that of an album.
+func (s *Server) coverPath(id string) (path string, err error) {
+	query, itemID := `SELECT cover_art FROM album WHERE id = ?`, strings.TrimPrefix(id, coverArtPrefix)
+	if artistID, ok := strings.CutPrefix(id, artistArtPrefix); ok {
+		query, itemID = `SELECT cover_art FROM artist WHERE id = ?`, artistID
+	}
+
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
 		return "", err
 	}
 	defer put()
 
-	err = sqlitex.ExecuteTransient(conn, `SELECT cover_art FROM album WHERE id = ?`, &sqlitex.ExecOptions{
-		Args:       []any{albumID},
+	err = sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
+		Args:       []any{itemID},
 		ResultFunc: func(stmt *sqlite.Stmt) error { path = stmt.ColumnText(0); return nil },
 	})
 	return path, err

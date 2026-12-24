@@ -21,18 +21,14 @@ func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
 	var all []ArtistID3
 
 	err = sqlitex.ExecuteTransient(conn, `
-		SELECT a.id, a.name, COUNT(al.id) as album_count
+		SELECT a.id, a.name, COUNT(al.id) as album_count, a.cover_art
 		FROM artist a
 		JOIN album al ON al.artist_id = a.id
 		GROUP BY a.id
 		ORDER BY a.name COLLATE NOCASE
 	`, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			all = append(all, ArtistID3{
-				ID:         stmt.ColumnText(0),
-				Name:       stmt.ColumnText(1),
-				AlbumCount: stmt.ColumnInt(2),
-			})
+			all = append(all, artistFromRow(stmt))
 			return nil
 		},
 	})
@@ -81,11 +77,11 @@ func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) {
 	var artist ArtistWithAlbumsID3
 	found := false
 
-	err = sqlitex.ExecuteTransient(conn, `SELECT id, name FROM artist WHERE id = ?`, &sqlitex.ExecOptions{
+	err = sqlitex.ExecuteTransient(conn, `SELECT id, name, 0, cover_art FROM artist WHERE id = ?`, &sqlitex.ExecOptions{
 		Args: []any{id},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			artist.ID = stmt.ColumnText(0)
-			artist.Name = stmt.ColumnText(1)
+			a := artistFromRow(stmt)
+			artist.ID, artist.Name, artist.CoverArt = a.ID, a.Name, a.CoverArt
 			found = true
 			return nil
 		},
@@ -286,6 +282,20 @@ func (s *Server) handleGetGenres(w http.ResponseWriter, r *http.Request) {
 	resp := ok()
 	resp.Genres = &Genres{Genres: genres}
 	writeResponse(w, r, resp)
+}
+
+// artistFromRow maps a standard 4-column artist query result to ArtistID3.
+// Column order: a.id, a.name, album count, a.cover_art
+func artistFromRow(stmt *sqlite.Stmt) ArtistID3 {
+	a := ArtistID3{
+		ID:         stmt.ColumnText(0),
+		Name:       stmt.ColumnText(1),
+		AlbumCount: stmt.ColumnInt(2),
+	}
+	if stmt.ColumnText(3) != "" {
+		a.CoverArt = artistArtPrefix + a.ID
+	}
+	return a
 }
 
 // albumFromRow maps a standard 10-column album query result to AlbumID3.

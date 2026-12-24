@@ -92,7 +92,7 @@ Tested with (pickiest first):
 | System | ping, getLicense, getOpenSubsonicExtensions, getUser, getMusicFolders |
 | Browsing | getArtists, getArtist, getAlbum, getSong, getGenres |
 | Search | search3 -- FTS5 full-text, unicode61 tokenizer, diacritics removal, empty-query bulk fetch with offset pagination |
-| Media | stream (Range/206, zero-copy sendfile), download, getCoverArt (lazy resize + disk cache) |
+| Media | stream (Range/206, zero-copy sendfile), download, getCoverArt (lazy resize + disk cache; albums and artists) |
 | Lists | getAlbumList2 (9 sort types), getRandomSongs, getStarred2, getSongsByGenre |
 | Annotation | star, unstar, scrobble (batch), setRating |
 | Playlists | full CRUD |

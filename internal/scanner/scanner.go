@@ -135,6 +135,9 @@ func (s *Scanner) scan() error {
 	// Collect folder art discovered during walk: dir → art file path.
 	folderArt := make(map[string]string)
 
+	// Likewise for pictures of artists.
+	artistArt := make(map[string]string)
+
 	// Tracks read in this scan, whose embedded art may have changed.
 	reread := make(map[string]bool)
 
@@ -255,16 +258,14 @@ func (s *Scanner) scan() error {
 			return nil
 		}
 
-		// Check for folder art only if we haven't found one in this dir yet.
+		// Keep the first art of each kind found in a directory.
 		name := strings.ToLower(d.Name())
-		for _, artName := range folderArtNames {
-			if name == artName {
-				dir := filepath.Dir(path)
-				if _, seen := folderArt[dir]; !seen {
-					folderArt[dir] = path
-				}
-				return nil
-			}
+		dir := filepath.Dir(path)
+		if slices.Contains(folderArtNames, name) && folderArt[dir] == "" {
+			folderArt[dir] = path
+		}
+		if slices.Contains(artistArtNames, name) && artistArt[dir] == "" {
+			artistArt[dir] = path
 		}
 
 		return nil
@@ -355,6 +356,11 @@ func (s *Scanner) scan() error {
 	// their stars and ratings to whatever they were renamed to.
 	if err := s.deleteOrphans(conn, changes); err != nil {
 		return fmt.Errorf("deleting orphans: %w", err)
+	}
+
+	// Artists may use the cover of an album, so this comes after orphans are gone.
+	if err := s.resolveArtistArt(conn, artistArt); err != nil {
+		s.log.Warn("artist art resolution", "err", err)
 	}
 
 	// Rebuild FTS5 index.

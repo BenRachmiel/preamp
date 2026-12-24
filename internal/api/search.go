@@ -38,7 +38,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 	var artistArgs []any
 	if query == "" {
 		artistSQL = `
-			SELECT a.id, a.name, COUNT(al.id) as album_count
+			SELECT a.id, a.name, COUNT(al.id) as album_count, a.cover_art
 			FROM artist a
 			JOIN album al ON al.artist_id = a.id
 			GROUP BY a.id
@@ -47,7 +47,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 		artistArgs = []any{artistCount, artistOffset}
 	} else {
 		artistSQL = `
-			SELECT a.id, a.name, COUNT(al.id) as album_count
+			SELECT a.id, a.name, COUNT(al.id) as album_count, a.cover_art
 			FROM artist a
 			JOIN album al ON al.artist_id = a.id
 			WHERE a.name LIKE ?
@@ -59,11 +59,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 	err = sqlitex.ExecuteTransient(conn, artistSQL, &sqlitex.ExecOptions{
 		Args: artistArgs,
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			result.Artists = append(result.Artists, ArtistID3{
-				ID:         stmt.ColumnText(0),
-				Name:       stmt.ColumnText(1),
-				AlbumCount: stmt.ColumnInt(2),
-			})
+			result.Artists = append(result.Artists, artistFromRow(stmt))
 			return nil
 		},
 	})

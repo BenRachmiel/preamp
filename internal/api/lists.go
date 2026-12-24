@@ -217,7 +217,7 @@ func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
 
 	// Starred artists
 	err = sqlitex.ExecuteTransient(conn, `
-		SELECT a.id, a.name, COUNT(al.id) as album_count, st.created_at
+		SELECT a.id, a.name, COUNT(al.id) as album_count, a.cover_art
 		FROM star st
 		JOIN artist a ON a.id = st.item_id
 		LEFT JOIN album al ON al.artist_id = a.id
@@ -227,11 +227,7 @@ func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
 	`, &sqlitex.ExecOptions{
 		Args: []any{username, itemTypeArtist},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			result.Artists = append(result.Artists, ArtistID3{
-				ID:         stmt.ColumnText(0),
-				Name:       stmt.ColumnText(1),
-				AlbumCount: stmt.ColumnInt(2),
-			})
+			result.Artists = append(result.Artists, artistFromRow(stmt))
 			return nil
 		},
 	})

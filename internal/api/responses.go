@@ -103,6 +103,7 @@ type ArtistWithAlbumsID3 struct {
 	ID         string     `xml:"id,attr" json:"id"`
 	Name       string     `xml:"name,attr" json:"name"`
 	AlbumCount int        `xml:"albumCount,attr" json:"albumCount"`
+	CoverArt   string     `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
 	Annotations
 	Albums     []AlbumID3 `xml:"album" json:"album"`
 }

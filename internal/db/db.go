@@ -82,6 +82,7 @@ func (db *DB) init() error {
 		"song ADD COLUMN rg_album_peak REAL",
 		"credential ADD COLUMN api_key_digest BLOB",
 		"song ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''",
+		"artist ADD COLUMN cover_art TEXT",
 	} {
 		if err := sqlitex.ExecuteTransient(conn, "ALTER TABLE "+col, nil); err != nil &&
 			!strings.Contains(err.Error(), "duplicate column name") {

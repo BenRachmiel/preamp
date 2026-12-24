@@ -17,8 +17,9 @@ CREATE INDEX IF NOT EXISTS idx_play_history_user_song ON play_history(user_id, s
 
 const schema = `
 CREATE TABLE IF NOT EXISTS artist (
-	id   TEXT PRIMARY KEY,
-	name TEXT NOT NULL UNIQUE
+	id        TEXT PRIMARY KEY,
+	name      TEXT NOT NULL UNIQUE,
+	cover_art TEXT  -- path to a picture, else to an album cover
 );
 CREATE INDEX IF NOT EXISTS idx_artist_name ON artist(name);
 
@@ -28,7 +29,7 @@ CREATE TABLE IF NOT EXISTS album (
 	name       TEXT NOT NULL,
 	year       INTEGER,
 	genre      TEXT,
-	cover_art  TEXT,  -- path to extracted cover, empty if none
+	cover_art  TEXT,  -- path to an image, or to a track with one embedded
 	song_count INTEGER NOT NULL DEFAULT 0,
 	duration   INTEGER NOT NULL DEFAULT 0,  -- total seconds
 	created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
