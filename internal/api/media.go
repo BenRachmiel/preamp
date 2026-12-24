@@ -1,17 +1,22 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/disintegration/imaging"
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
+
+	"github.com/BenRachmiel/preamp/internal/scanner"
 )
 
 // handleStream serves audio, optionally slicing to a time range.
@@ -170,23 +175,51 @@ func (s *Server) handleGetCoverArt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	f, err := os.Open(servePath)
+	f, modTime, err := openArt(servePath)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer f.Close()
 
-	stat, err := f.Stat()
-	if err != nil {
-		http.NotFound(w, r)
-		return
+	name := servePath
+	if scanner.IsAudio(name) {
+		name = "" // the type is that of the picture, which ServeContent detects
 	}
 
 	// The URL stays the same when the art is replaced, so clients must come back.
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	http.ServeContent(w, r, servePath, stat.ModTime(), f)
+	http.ServeContent(w, r, name, modTime, f)
 }
+
+// openArt opens the image at a cover_art path, which may be embedded in an audio file.
+func openArt(path string) (io.ReadSeekCloser, time.Time, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	stat, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, time.Time{}, err
+	}
+	if !scanner.IsAudio(path) {
+		return f, stat.ModTime(), nil
+	}
+	defer f.Close()
+	picture, err := scanner.EmbeddedArt(f)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("reading embedded art: %w", err)
+	}
+	if picture == nil {
+		return nil, time.Time{}, fmt.Errorf("no embedded art in %s", path)
+	}
+	return pictureReader{bytes.NewReader(picture)}, stat.ModTime(), nil
+}
+
+type pictureReader struct{ *bytes.Reader }
+
+func (pictureReader) Close() error { return nil }
 
 // albumCover looks up the path of an album's cover, which is empty if it has none.
 func (s *Server) albumCover(albumID string) (path string, err error) {
@@ -221,9 +254,14 @@ func (s *Server) resizedCoverArt(originalPath string, size int) (string, error) 
 		return resizedPath, nil
 	}
 
-	src, err := imaging.Open(originalPath)
+	f, _, err := openArt(originalPath)
 	if err != nil {
 		return "", fmt.Errorf("opening image: %w", err)
+	}
+	defer f.Close()
+	src, err := imaging.Decode(f)
+	if err != nil {
+		return "", fmt.Errorf("decoding image: %w", err)
 	}
 
 	resized := imaging.Fit(src, size, size, imaging.CatmullRom)

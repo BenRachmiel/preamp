@@ -135,6 +135,9 @@ func (s *Scanner) scan() error {
 	// Collect folder art discovered during walk: dir → art file path.
 	folderArt := make(map[string]string)
 
+	// Tracks read in this scan, whose embedded art may have changed.
+	reread := make(map[string]bool)
+
 	// Stage 1: walker sends jobs to parse workers.
 	jobs := make(chan trackJob, 100)
 
@@ -187,6 +190,7 @@ func (s *Scanner) scan() error {
 		batch := make([]trackInfo, 0, batchSize)
 		for info := range results {
 			s.count.Add(1)
+			reread[info.path] = true
 			if _, ok := knownFiles[info.path]; !ok && len(knownFiles) > 0 {
 				added = append(added, info)
 				continue
@@ -337,8 +341,8 @@ func (s *Scanner) scan() error {
 		s.log.Info("removed deleted tracks", "count", len(deleted))
 	}
 
-	// Assign folder art to albums and clear stale cover_art paths.
-	if err := s.resolveAlbumArt(conn, folderArt); err != nil {
+	// Assign art to albums and clear stale cover_art paths.
+	if err := s.resolveAlbumArt(conn, folderArt, reread); err != nil {
 		s.log.Warn("album art resolution", "err", err)
 	}
 
@@ -631,68 +635,6 @@ func (s *Scanner) updateAlbumStats(conn *sqlite.Conn) error {
 		) agg
 		WHERE album.id = agg.album_id
 	`, nil)
-}
-
-// folderArtNames lists common cover art filenames to look for in album directories.
-var folderArtNames = []string{
-	"cover.jpg", "cover.png",
-	"folder.jpg", "folder.png",
-	"front.jpg", "front.png",
-}
-
-// resolveAlbumArt points albums at the preferred folder art and clears stale
-// cover_art paths that no longer exist on disk.
-func (s *Scanner) resolveAlbumArt(conn *sqlite.Conn, folderArt map[string]string) error {
-	type albumInfo struct {
-		id       string
-		coverArt string // existing cover_art value (may be empty)
-		songDir  string // directory of a sample song
-	}
-	var albums []albumInfo
-
-	err := sqlitex.ExecuteTransient(conn, `
-		SELECT a.id, COALESCE(a.cover_art, ''), MIN(s.path) FROM album a
-		JOIN song s ON s.album_id = a.id
-		GROUP BY a.id
-	`, &sqlitex.ExecOptions{
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			albums = append(albums, albumInfo{
-				id:       stmt.ColumnText(0),
-				coverArt: stmt.ColumnText(1),
-				songDir:  filepath.Dir(stmt.ColumnText(2)),
-			})
-			return nil
-		},
-	})
-	if err != nil {
-		return err
-	}
-
-	assigned, cleared := 0, 0
-	for _, album := range albums {
-		if album.coverArt != "" {
-			// Verify existing cover art still exists.
-			if _, err := os.Stat(album.coverArt); err != nil {
-				_ = sqlitex.ExecuteTransient(conn, `UPDATE album SET cover_art = NULL WHERE id = ?`, &sqlitex.ExecOptions{
-					Args: []any{album.id},
-				})
-				cleared++
-				album.coverArt = ""
-			}
-		}
-
-		if artPath, ok := folderArt[album.songDir]; ok && artPath != album.coverArt {
-			_ = sqlitex.ExecuteTransient(conn, `UPDATE album SET cover_art = ? WHERE id = ?`, &sqlitex.ExecOptions{
-				Args: []any{artPath, album.id},
-			})
-			assigned++
-		}
-	}
-
-	if assigned > 0 || cleared > 0 {
-		s.log.Info("album art resolved", "assigned", assigned, "cleared_stale", cleared)
-	}
-	return nil
 }
 
 // deleteSongs removes songs (and related play_history, star, playlist_song rows)
