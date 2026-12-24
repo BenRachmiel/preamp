@@ -153,10 +153,7 @@ func TestGetCoverArtResize(t *testing.T) {
 	}
 
 	// Verify the resized file was cached to disk.
-	resizedPath := filepath.Join(srv.cfg.CoverArtDir, "alb1_50.jpg")
-	if _, err := os.Stat(resizedPath); err != nil {
-		t.Errorf("resized file not cached: %v", err)
-	}
+	thumbnail(t, srv, "50")
 }
 
 func TestGetCoverArtResizeCached(t *testing.T) {
@@ -170,7 +167,7 @@ func TestGetCoverArtResizeCached(t *testing.T) {
 	}
 
 	// Record mtime of the cached file — should not change on second request.
-	resizedPath := filepath.Join(srv.cfg.CoverArtDir, "alb1_100.jpg")
+	resizedPath := thumbnail(t, srv, "100")
 	stat1, err := os.Stat(resizedPath)
 	if err != nil {
 		t.Fatalf("cached file not found after first request: %v", err)
@@ -202,7 +199,7 @@ func TestGetCoverArtNoSize(t *testing.T) {
 	}
 
 	// No resized files should exist.
-	matches, _ := filepath.Glob(filepath.Join(srv.cfg.CoverArtDir, "alb1_*.jpg"))
+	matches, _ := filepath.Glob(filepath.Join(srv.cfg.CoverArtDir, "*_*.jpg"))
 	if len(matches) != 0 {
 		t.Errorf("unexpected resized files: %v", matches)
 	}
@@ -219,7 +216,7 @@ func TestGetCoverArtInvalidSize(t *testing.T) {
 	}
 
 	// No resized files should exist.
-	matches, _ := filepath.Glob(filepath.Join(srv.cfg.CoverArtDir, "alb1_*.jpg"))
+	matches, _ := filepath.Glob(filepath.Join(srv.cfg.CoverArtDir, "*_*.jpg"))
 	if len(matches) != 0 {
 		t.Errorf("unexpected resized files for invalid size: %v", matches)
 	}
@@ -236,12 +233,8 @@ func TestGetCoverArtSizeClamped(t *testing.T) {
 	}
 
 	// Should be clamped to min size, not size=1.
-	clampedPath := filepath.Join(srv.cfg.CoverArtDir, "alb1_32.jpg")
-	if _, err := os.Stat(clampedPath); err != nil {
-		t.Errorf("expected clamped resize at min size: %v", err)
-	}
-	unclamped := filepath.Join(srv.cfg.CoverArtDir, "alb1_1.jpg")
-	if _, err := os.Stat(unclamped); err == nil {
-		t.Errorf("size=1 should have been clamped, but alb1_1.jpg exists")
+	thumbnail(t, srv, "32")
+	if matches, _ := filepath.Glob(filepath.Join(srv.cfg.CoverArtDir, "*_1.jpg")); len(matches) != 0 {
+		t.Errorf("size=1 should have been clamped, but %v exists", matches)
 	}
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"os"
@@ -203,11 +204,12 @@ func (s *Server) albumCover(albumID string) (path string, err error) {
 }
 
 // resizedCoverArt returns the path to a resized cover art image, creating it
-// on demand if it doesn't exist. Cached as {base}_{size}.jpg alongside the original.
+// on demand if it doesn't exist. Cached in CoverArtDir, since the music volume may
+// be read-only, under a hash of the original's path.
 // Uses atomic write (temp file + rename) to avoid serving corrupt files on concurrent requests.
 func (s *Server) resizedCoverArt(originalPath string, size int) (string, error) {
-	dir := filepath.Dir(originalPath)
-	base := strings.TrimSuffix(filepath.Base(originalPath), filepath.Ext(originalPath))
+	dir := s.cfg.CoverArtDir
+	base := fmt.Sprintf("%x", sha256.Sum256([]byte(originalPath)))
 	resizedPath := filepath.Join(dir, fmt.Sprintf("%s_%d.jpg", base, size))
 
 	// Return the cached version unless the original has been replaced since.
