@@ -5,8 +5,6 @@ import (
 	"os"
 
 	"github.com/BenRachmiel/preamp/internal/scanner"
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
 )
 
 func (s *Server) handleGetLyricsBySongId(w http.ResponseWriter, r *http.Request) {
@@ -16,25 +14,12 @@ func (s *Server) handleGetLyricsBySongId(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	conn, put, err := s.db.ReadConn()
+	filePath, _, err := s.songFile(id)
 	if err != nil {
 		writeError(w, r, 0, "database error")
 		return
 	}
-	defer put()
-
-	var filePath string
-	found := false
-
-	err = sqlitex.ExecuteTransient(conn, `SELECT path FROM song WHERE id = ?`, &sqlitex.ExecOptions{
-		Args: []any{id},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			filePath = stmt.ColumnText(0)
-			found = true
-			return nil
-		},
-	})
-	if err != nil || !found {
+	if filePath == "" {
 		writeError(w, r, 70, "song not found")
 		return
 	}

@@ -35,52 +35,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 // serveSlicedAudio attempts format-aware slicing; falls back to full-file serve.
 func (s *Server) serveSlicedAudio(w http.ResponseWriter, r *http.Request, startTime, duration float64) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
-	}
-
-	conn, put, err := s.db.ReadConn()
-	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
-	}
-	defer put()
-
-	var filePath, contentType string
-	found := false
-
-	err = sqlitex.ExecuteTransient(conn, `SELECT path, content_type FROM song WHERE id = ?`, &sqlitex.ExecOptions{
-		Args: []any{id},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			filePath = stmt.ColumnText(0)
-			contentType = stmt.ColumnText(1)
-			found = true
-			return nil
-		},
-	})
-	if err != nil || !found {
-		writeError(w, r, 70, "song not found")
-		return
-	}
-
-	f, err := os.Open(filePath)
-	if err != nil {
-		s.log.Error("opening audio file", "path", filePath, "err", err)
-		writeError(w, r, 0, "file not accessible")
+	f, stat, contentType, ok := s.openSong(w, r)
+	if !ok {
 		return
 	}
 	defer f.Close()
 
-	stat, err := f.Stat()
-	if err != nil {
-		writeError(w, r, 0, "file not accessible")
-		return
-	}
-
 	fileSize := stat.Size()
-	ext := strings.ToLower(filepath.Ext(filePath))
+	ext := strings.ToLower(filepath.Ext(f.Name()))
 
 	var handled bool
 	switch ext {
@@ -95,7 +57,7 @@ func (s *Server) serveSlicedAudio(w http.ResponseWriter, r *http.Request, startT
 	if !handled {
 		// Unsupported format or parse failure — serve full file.
 		w.Header().Set("Content-Type", contentType)
-		http.ServeContent(w, r, filePath, stat.ModTime(), f)
+		http.ServeContent(w, r, f.Name(), stat.ModTime(), f)
 	}
 }
 
@@ -104,53 +66,68 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveAudioFile(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
-	}
-
-	conn, put, err := s.db.ReadConn()
-	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
-	}
-	defer put()
-
-	var filePath, contentType string
-	found := false
-
-	err = sqlitex.ExecuteTransient(conn, `SELECT path, content_type FROM song WHERE id = ?`, &sqlitex.ExecOptions{
-		Args: []any{id},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			filePath = stmt.ColumnText(0)
-			contentType = stmt.ColumnText(1)
-			found = true
-			return nil
-		},
-	})
-	if err != nil || !found {
-		writeError(w, r, 70, "song not found")
-		return
-	}
-
-	f, err := os.Open(filePath)
-	if err != nil {
-		s.log.Error("opening audio file", "path", filePath, "err", err)
-		writeError(w, r, 0, "file not accessible")
+	f, stat, contentType, ok := s.openSong(w, r)
+	if !ok {
 		return
 	}
 	defer f.Close()
 
-	stat, err := f.Stat()
-	if err != nil {
-		writeError(w, r, 0, "file not accessible")
-		return
-	}
-
 	w.Header().Set("Content-Type", contentType)
 	// http.ServeContent handles Range requests, Content-Length, sendfile.
-	http.ServeContent(w, r, filePath, stat.ModTime(), f)
+	http.ServeContent(w, r, f.Name(), stat.ModTime(), f)
+}
+
+// openSong opens the audio file of the requested song. If it cannot, it writes
+// the error response and returns false.
+func (s *Server) openSong(w http.ResponseWriter, r *http.Request) (f *os.File, stat os.FileInfo, contentType string, ok bool) {
+	id := r.FormValue("id")
+	if id == "" {
+		writeError(w, r, 10, "missing parameter: id")
+		return nil, nil, "", false
+	}
+	path, contentType, err := s.songFile(id)
+	if err != nil {
+		writeError(w, r, 0, "database error")
+		return nil, nil, "", false
+	}
+	if path == "" {
+		writeError(w, r, 70, "song not found")
+		return nil, nil, "", false
+	}
+
+	f, err = os.Open(path)
+	if err != nil {
+		s.log.Error("opening audio file", "path", path, "err", err)
+		writeError(w, r, 0, "file not accessible")
+		return nil, nil, "", false
+	}
+	stat, err = f.Stat()
+	if err != nil {
+		f.Close()
+		writeError(w, r, 0, "file not accessible")
+		return nil, nil, "", false
+	}
+	return f, stat, contentType, true
+}
+
+// songFile looks up a song's path, which is empty if there is no such song. The
+// connection is released before anything is sent: a client may take minutes to
+// read a file, and a few of them would use up the pool.
+func (s *Server) songFile(id string) (path, contentType string, err error) {
+	conn, put, err := s.db.ReadConn()
+	if err != nil {
+		return "", "", err
+	}
+	defer put()
+
+	err = sqlitex.ExecuteTransient(conn, `SELECT path, content_type FROM song WHERE id = ?`, &sqlitex.ExecOptions{
+		Args: []any{id},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			path, contentType = stmt.ColumnText(0), stmt.ColumnText(1)
+			return nil
+		},
+	})
+	return path, contentType, err
 }
 
 const coverArtPrefix = "al-"
@@ -170,25 +147,8 @@ func (s *Server) handleGetCoverArt(w http.ResponseWriter, r *http.Request) {
 	// Cover art IDs are album IDs or "al-{albumID}" prefixed.
 	albumID := strings.TrimPrefix(id, coverArtPrefix)
 
-	conn, put, err := s.db.ReadConn()
-	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
-	}
-	defer put()
-
-	var coverPath string
-	found := false
-
-	err = sqlitex.ExecuteTransient(conn, `SELECT cover_art FROM album WHERE id = ?`, &sqlitex.ExecOptions{
-		Args: []any{albumID},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			coverPath = stmt.ColumnText(0)
-			found = true
-			return nil
-		},
-	})
-	if err != nil || !found || coverPath == "" {
+	coverPath, err := s.albumCover(albumID)
+	if err != nil || coverPath == "" {
 		http.NotFound(w, r)
 		return
 	}
@@ -225,6 +185,21 @@ func (s *Server) handleGetCoverArt(w http.ResponseWriter, r *http.Request) {
 	// The URL stays the same when the art is replaced, so clients must come back.
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	http.ServeContent(w, r, servePath, stat.ModTime(), f)
+}
+
+// albumCover looks up the path of an album's cover, which is empty if it has none.
+func (s *Server) albumCover(albumID string) (path string, err error) {
+	conn, put, err := s.db.ReadConn()
+	if err != nil {
+		return "", err
+	}
+	defer put()
+
+	err = sqlitex.ExecuteTransient(conn, `SELECT cover_art FROM album WHERE id = ?`, &sqlitex.ExecOptions{
+		Args:       []any{albumID},
+		ResultFunc: func(stmt *sqlite.Stmt) error { path = stmt.ColumnText(0); return nil },
+	})
+	return path, err
 }
 
 // resizedCoverArt returns the path to a resized cover art image, creating it
