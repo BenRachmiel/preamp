@@ -133,7 +133,7 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 		ttl = 0
 	}
 	if ttl > 0 {
-		expiresAt = time.Now().Add(ttl).Format("2006-01-02T15:04:05")
+		expiresAt = db.Timestamp(time.Now().Add(ttl))
 	}
 
 	conn, put, err := s.db.WriteConn()
@@ -162,8 +162,8 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 		Username:   username,
 		ClientName: req.ClientName,
 		LegacyAuth: req.LegacyAuth,
-		CreatedAt:  time.Now().Format("2006-01-02T15:04:05"),
-		ExpiresAt:  expiresAtStr,
+		CreatedAt:  withZone(db.Timestamp(time.Now())),
+		ExpiresAt:  withZone(expiresAtStr),
 		Secret:     secret,
 	}
 	writeJSON(w, http.StatusCreated, cred)
@@ -173,7 +173,7 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 	username := adminUsername(r)
 	id := r.PathValue("id")
 
-	newExpiry := time.Now().Add(s.cfg.CredentialTTL).Format("2006-01-02T15:04:05")
+	newExpiry := db.Timestamp(time.Now().Add(s.cfg.CredentialTTL))
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
@@ -562,10 +562,18 @@ func scanAdminCredential(stmt *sqlite.Stmt) adminCredential {
 		Username:   stmt.ColumnText(1),
 		ClientName: stmt.ColumnText(2),
 		LegacyAuth: stmt.ColumnInt(3) == 1,
-		CreatedAt:  stmt.ColumnText(4),
-		ExpiresAt:  expiresAt,
+		CreatedAt:  withZone(stmt.ColumnText(4)),
+		ExpiresAt:  withZone(expiresAt),
 		Expired:    expired,
 	}
+}
+
+// withZone marks a stored time as UTC, because browsers read one without a zone as local.
+func withZone(stored string) string {
+	if stored == "" {
+		return ""
+	}
+	return stored + "Z"
 }
 
 func (s *Server) getAdminCredential(id, username string) (*adminCredential, error) {

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/BenRachmiel/preamp/internal/scanner"
 )
@@ -125,6 +126,35 @@ func TestAdminCreateCredential(t *testing.T) {
 	if cred.ExpiresAt == "" {
 		t.Error("expected expires_at to be set for ttl=24h")
 	}
+}
+
+// Browsers read a time without a zone as local, and expiry is compared with SQLite's UTC clock.
+func TestAdminCredentialTimesAreUTC(t *testing.T) {
+	local := time.Local
+	time.Local = time.FixedZone("UTC+2", 2*60*60)
+	t.Cleanup(func() { time.Local = local })
+
+	srv := testServer(t, testServerOpts{encryptionKey: testEncryptionKey})
+	near := func(what, got string, want time.Time) {
+		t.Helper()
+		at, err := time.Parse(time.RFC3339, got)
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+		} else if d := at.Sub(want).Abs(); d > time.Minute {
+			t.Errorf("%s = %s, off by %s", what, got, d)
+		}
+	}
+	w := adminPost(t, srv, "/admin/credentials", "alice", map[string]any{"client_name": "phone", "ttl": "1h"})
+	created := decodeJSON[adminCredential](t, w)
+	near("created", created.CreatedAt, time.Now())
+	near("expiry", created.ExpiresAt, time.Now().Add(time.Hour))
+
+	listed := decodeJSON[[]adminCredential](t, adminGet(t, srv, "/admin/credentials", "alice"))[0]
+	near("listed created", listed.CreatedAt, time.Now())
+	near("listed expiry", listed.ExpiresAt, time.Now().Add(time.Hour))
+
+	renewed := decodeJSON[adminCredential](t, adminPost(t, srv, "/admin/credentials/"+created.ID+"/renew", "alice", nil))
+	near("renewed expiry", renewed.ExpiresAt, time.Now().Add(srv.cfg.CredentialTTL))
 }
 
 func TestAdminCreateCredentialNoTTL(t *testing.T) {

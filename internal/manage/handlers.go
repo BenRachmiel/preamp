@@ -225,7 +225,7 @@ func (s *ManageServer) handleMintCredential(w http.ResponseWriter, r *http.Reque
 		ttl = 0
 	}
 	if ttl > 0 {
-		expiresAt = time.Now().Add(ttl).Format("2006-01-02T15:04:05")
+		expiresAt = db.Timestamp(time.Now().Add(ttl))
 	}
 
 	conn, put, err := s.db.WriteConn()
@@ -258,7 +258,7 @@ func (s *ManageServer) handleRenewCredential(w http.ResponseWriter, r *http.Requ
 	sess, _ := s.sessions.Get(r)
 	id := r.PathValue("id")
 
-	newExpiry := time.Now().Add(s.cfg.CredentialTTL).Format("2006-01-02T15:04:05")
+	newExpiry := db.Timestamp(time.Now().Add(s.cfg.CredentialTTL))
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
