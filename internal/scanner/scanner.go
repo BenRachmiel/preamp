@@ -363,9 +363,8 @@ func (s *Scanner) scan() error {
 		s.log.Warn("artist art resolution", "err", err)
 	}
 
-	// Rebuild FTS5 index.
-	if err := s.rebuildFTS(conn); err != nil {
-		return fmt.Errorf("rebuilding FTS index: %w", err)
+	if err := db.RebuildSearch(conn); err != nil {
+		return fmt.Errorf("rebuilding search tables: %w", err)
 	}
 
 	// Give the query planner fresh statistics after bulk changes.
@@ -738,35 +737,4 @@ func (s *Scanner) deleteOrphans(conn *sqlite.Conn, changes remap) (err error) {
 	return sqlitex.ExecuteTransient(conn,
 		`DELETE FROM artist WHERE id NOT IN (SELECT artist_id FROM album)
 			AND id NOT IN (SELECT artist_id FROM song)`, nil)
-}
-
-func (s *Scanner) rebuildFTS(conn *sqlite.Conn) error {
-	// Contentless FTS5 tables don't support DELETE. Drop and recreate.
-	// Wrap in a transaction so concurrent reads see either the old or new
-	// table, never a missing one.
-	endFn, err := sqlitex.ImmediateTransaction(conn)
-	if err != nil {
-		return err
-	}
-	defer endFn(&err)
-
-	if err = sqlitex.ExecuteTransient(conn, `DROP TABLE IF EXISTS song_fts`, nil); err != nil {
-		return err
-	}
-	if err = sqlitex.ExecuteTransient(conn, `
-		CREATE VIRTUAL TABLE song_fts USING fts5(
-			title, artist_name, album_name,
-			content='',
-			tokenize='unicode61 remove_diacritics 2'
-		)
-	`, nil); err != nil {
-		return err
-	}
-	return sqlitex.ExecuteTransient(conn, `
-		INSERT INTO song_fts(rowid, title, artist_name, album_name)
-		SELECT s.rowid, s.title, a.name, al.name
-		FROM song s
-		JOIN artist a ON a.id = s.artist_id
-		JOIN album al ON al.id = s.album_id
-	`, nil)
 }

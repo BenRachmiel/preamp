@@ -15,6 +15,22 @@ CREATE INDEX IF NOT EXISTS idx_play_history_played ON play_history(played_at);
 CREATE INDEX IF NOT EXISTS idx_play_history_user_song ON play_history(user_id, song_id);
 `
 
+// searchTables hold no content of their own: rowids refer to song, artist and album.
+const searchTables = `
+CREATE VIRTUAL TABLE IF NOT EXISTS song_fts USING fts5(
+	title, artist_name, album_name,
+	content='', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS artist_fts USING fts5(
+	name,
+	content='', tokenize='unicode61 remove_diacritics 2'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS album_fts USING fts5(
+	name, artist_name,
+	content='', tokenize='unicode61 remove_diacritics 2'
+);
+`
+
 const schema = `
 CREATE TABLE IF NOT EXISTS artist (
 	id        TEXT PRIMARY KEY,
@@ -65,14 +81,7 @@ CREATE INDEX IF NOT EXISTS idx_song_album ON song(album_id);
 CREATE INDEX IF NOT EXISTS idx_song_title ON song(title);
 CREATE INDEX IF NOT EXISTS idx_song_genre ON song(genre);
 
-CREATE VIRTUAL TABLE IF NOT EXISTS song_fts USING fts5(
-	title,
-	artist_name,
-	album_name,
-	content='',
-	tokenize='unicode61 remove_diacritics 2'
-);
-
+` + searchTables + `
 CREATE TABLE IF NOT EXISTS credential (
 	id                 TEXT PRIMARY KEY,
 	username           TEXT NOT NULL,

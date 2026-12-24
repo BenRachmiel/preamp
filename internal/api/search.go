@@ -11,7 +11,8 @@ import (
 
 func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 	// Strip surrounding quotes — Symfonium sends query="" (literal quotes).
-	query := strings.Trim(r.FormValue("query"), "\"")
+	query := strings.TrimSpace(strings.Trim(r.FormValue("query"), "\""))
+	matching, containing := ftsQuery(query), "%"+likeEscaper.Replace(query)+"%"
 
 	artistCount := intParam(r, "artistCount", 20)
 	albumCount := intParam(r, "albumCount", 20)
@@ -50,11 +51,12 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 			SELECT a.id, a.name, COUNT(al.id) as album_count, a.cover_art
 			FROM artist a
 			JOIN album al ON al.artist_id = a.id
-			WHERE a.name LIKE ?
+			WHERE a.rowid IN (SELECT rowid FROM artist_fts WHERE artist_fts MATCH ?)
+			   OR a.name LIKE ? ESCAPE '\'
 			GROUP BY a.id
-			ORDER BY a.name COLLATE NOCASE
+			ORDER BY a.name = ? COLLATE NOCASE DESC, a.name COLLATE NOCASE
 			LIMIT ? OFFSET ?`
-		artistArgs = []any{"%" + query + "%", artistCount, artistOffset}
+		artistArgs = []any{matching, containing, query, artistCount, artistOffset}
 	}
 	err = sqlitex.ExecuteTransient(conn, artistSQL, &sqlitex.ExecOptions{
 		Args: artistArgs,
@@ -86,10 +88,11 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 			       al.cover_art, al.song_count, al.duration, al.created_at
 			FROM album al
 			JOIN artist a ON a.id = al.artist_id
-			WHERE al.name LIKE ?
-			ORDER BY al.name = ? COLLATE NOCASE DESC, al.name COLLATE NOCASE
-			LIMIT ? OFFSET ?`
-		albumArgs = []any{"%" + query + "%", query, albumCount, albumOffset}
+			WHERE al.rowid IN (SELECT rowid FROM album_fts WHERE album_fts MATCH ?1)
+			   OR al.name LIKE ?2 ESCAPE '\'
+			ORDER BY al.name = ?3 COLLATE NOCASE DESC, al.name LIKE ?2 ESCAPE '\' DESC, al.name COLLATE NOCASE
+			LIMIT ?4 OFFSET ?5`
+		albumArgs = []any{matching, containing, query, albumCount, albumOffset}
 	}
 	err = sqlitex.ExecuteTransient(conn, albumSQL, &sqlitex.ExecOptions{
 		Args: albumArgs,
@@ -119,7 +122,6 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 			LIMIT ? OFFSET ?`
 		songArgs = []any{songCount, songOffset}
 	} else {
-		ftsQuery := ftsEscape(query) + "*"
 		songSQL = `
 			SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
 			       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
@@ -132,7 +134,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 			WHERE song_fts MATCH ?
 			ORDER BY rank
 			LIMIT ? OFFSET ?`
-		songArgs = []any{ftsQuery, songCount, songOffset}
+		songArgs = []any{matching, songCount, songOffset}
 	}
 	err = sqlitex.ExecuteTransient(conn, songSQL, &sqlitex.ExecOptions{
 		Args: songArgs,
@@ -156,11 +158,18 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 	writeResponse(w, r, resp)
 }
 
-// ftsEscape wraps each token in double quotes to prevent FTS5 syntax errors
-// from user input containing special characters.
-func ftsEscape(query string) string {
-	return "\"" + strings.ReplaceAll(query, "\"", "\"\"") + "\""
+// ftsQuery matches rows that have every word of the query at the start of a word,
+// in any order and column. The words are quoted, so none is taken for FTS5 syntax.
+func ftsQuery(query string) string {
+	words := strings.Fields(query)
+	for i, word := range words {
+		words[i] = `"` + strings.ReplaceAll(word, `"`, `""`) + `"*`
+	}
+	return strings.Join(words, " ")
 }
+
+// likeEscaper escapes a string for use in a LIKE pattern with ESCAPE '\'.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func intParam(r *http.Request, name string, fallback int) int {
 	v := r.FormValue(name)
