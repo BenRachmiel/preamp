@@ -1,6 +1,10 @@
 package api
 
-import "testing"
+import (
+	"testing"
+
+	"zombiezen.com/go/sqlite/sqlitex"
+)
 
 func TestSearch3FTS(t *testing.T) {
 	srv := testServer(t)
@@ -81,6 +85,28 @@ func TestSearch3Offset(t *testing.T) {
 
 	if got != total-1 {
 		t.Errorf("expected %d artists with offset=1, got %d", total-1, got)
+	}
+}
+
+func TestSearch3ExactAlbumNameFirst(t *testing.T) {
+	srv := testServer(t)
+	seedData(t, srv)
+	// "Blue Album" contains "u" and sorts ahead of "U"
+	conn, put, err := srv.db.WriteConn()
+	if err != nil {
+		t.Fatalf("WriteConn: %v", err)
+	}
+	err = sqlitex.ExecuteTransient(conn, `INSERT INTO album (id, artist_id, name) VALUES ('alb3', 'art1', 'U')`, nil)
+	put()
+	if err != nil {
+		t.Fatalf("insert album: %v", err)
+	}
+
+	resp := getJSON(t, srv, "/rest/search3?query=u&albumCount=1")
+
+	albums := resp["searchResult3"].(map[string]any)["album"].([]any)
+	if len(albums) != 1 || albums[0].(map[string]any)["name"] != "U" {
+		t.Errorf("albums = %v, want only U", albums)
 	}
 }
 

@@ -91,9 +91,9 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 			FROM album al
 			JOIN artist a ON a.id = al.artist_id
 			WHERE al.name LIKE ?
-			ORDER BY al.name COLLATE NOCASE
+			ORDER BY al.name = ? COLLATE NOCASE DESC, al.name COLLATE NOCASE
 			LIMIT ? OFFSET ?`
-		albumArgs = []any{"%" + query + "%", albumCount, albumOffset}
+		albumArgs = []any{"%" + query + "%", query, albumCount, albumOffset}
 	}
 	err = sqlitex.ExecuteTransient(conn, albumSQL, &sqlitex.ExecOptions{
 		Args: albumArgs,
