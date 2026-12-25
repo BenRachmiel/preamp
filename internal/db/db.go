@@ -83,6 +83,7 @@ func (db *DB) init() error {
 		"credential ADD COLUMN api_key_digest BLOB",
 		"song ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''",
 		"artist ADD COLUMN cover_art TEXT",
+		"song ADD COLUMN lyrics TEXT",
 	} {
 		if err := sqlitex.ExecuteTransient(conn, "ALTER TABLE "+col, nil); err != nil &&
 			!strings.Contains(err.Error(), "duplicate column name") {
@@ -159,7 +160,7 @@ func migratePlayHistory(conn *sqlite.Conn) (err error) {
 
 // readerVersion is bumped when the tag reader starts reading existing files
 // differently, so that the next scan re-reads files that have not changed.
-const readerVersion = 3
+const readerVersion = 4
 
 func upgradeIndex(conn *sqlite.Conn) error {
 	var version int

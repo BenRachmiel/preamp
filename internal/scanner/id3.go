@@ -26,6 +26,7 @@ type id3Tags struct {
 	track       int
 	disc        int
 	rg          replayGain
+	lyrics      string // one of the lyrics constants
 	tagSize     int64 // total tag size including header (offset where audio begins)
 }
 
@@ -54,6 +55,41 @@ type LyricFrame struct {
 	Lang   string
 	Synced bool
 	Lines  []LyricLine
+}
+
+// What a file has by way of lyrics, as stored in song.lyrics.
+const (
+	lyricsSynced       = "synced"
+	lyricsPlain        = "plain"
+	lyricsInstrumental = "instrumental"
+	lyricsNone         = "none"
+)
+
+// instrumentalMark is the whole text of a lyrics frame that says a track has no words.
+const instrumentalMark = "[instrumental]"
+
+// lyricsState sums up the lyrics of a file.
+func lyricsState(frames []LyricFrame) string {
+	state := lyricsNone
+	for _, f := range frames {
+		if f.Synced {
+			return lyricsSynced
+		}
+		var words []string
+		for _, l := range f.Lines {
+			if text := strings.TrimSpace(l.Value); text != "" {
+				words = append(words, text)
+			}
+		}
+		switch {
+		case len(words) == 0 || state == lyricsPlain:
+		case len(words) == 1 && strings.EqualFold(words[0], instrumentalMark):
+			state = lyricsInstrumental
+		default:
+			state = lyricsPlain
+		}
+	}
+	return state
 }
 
 // id3Window serves positioned reads from the last chunk fetched.
@@ -184,24 +220,32 @@ func frameData(major, flags byte, data []byte) ([]byte, bool) {
 	return data, true
 }
 
+func isLyricsFrame(id string) bool {
+	return id == "USLT" || id == "ULT" || id == "SYLT" || id == "SLT"
+}
+
+func parseLyricsFrame(id string, data []byte) (LyricFrame, bool) {
+	if id == "SYLT" || id == "SLT" {
+		return parseSYLT(data)
+	}
+	return parseUSLT(data)
+}
+
 // ReadID3v2Lyrics reads lyrics from SYLT and USLT frames. USLT text carrying
 // LRC timestamps is returned as synced, unless a SYLT frame already provides
 // synced lyrics.
 func ReadID3v2Lyrics(r io.ReaderAt) ([]LyricFrame, error) {
 	var sylt, uslt []LyricFrame
-	_, _, err := walkID3v2(r,
-		func(id string) bool {
-			return id == "USLT" || id == "ULT" || id == "SYLT" || id == "SLT"
-		},
-		func(id string, data []byte) {
-			if id == "SYLT" || id == "SLT" {
-				if f, ok := parseSYLT(data); ok {
-					sylt = append(sylt, f)
-				}
-			} else if f, ok := parseUSLT(data); ok {
-				uslt = append(uslt, f)
-			}
-		})
+	_, _, err := walkID3v2(r, isLyricsFrame, func(id string, data []byte) {
+		f, ok := parseLyricsFrame(id, data)
+		switch {
+		case !ok:
+		case id == "SYLT" || id == "SLT":
+			sylt = append(sylt, f)
+		default:
+			uslt = append(uslt, f)
+		}
+	})
 	if len(sylt) > 0 {
 		uslt = slices.DeleteFunc(uslt, func(f LyricFrame) bool { return f.Synced })
 	}
@@ -383,24 +427,32 @@ func splitLyricLines(text string) []LyricLine {
 	return lines
 }
 
-// readID3v2 reads the text metadata of an ID3v2 tag. ok is false if there is
-// no tag.
+// readID3v2 reads the text metadata of an ID3v2 tag, and whether it has lyrics.
+// ok is false if there is no tag.
 func readID3v2(r io.ReaderAt) (tags id3Tags, ok bool, err error) {
 	var major byte = 3
+	var lyrics []LyricFrame
 	tags.tagSize, ok, err = walkID3v2(r,
 		func(id string) bool {
 			if len(id) == 3 {
 				major = 2
 			}
-			return wantTextFrame(id, major)
+			return wantTextFrame(id, major) || isLyricsFrame(id)
 		},
 		func(id string, data []byte) {
+			if isLyricsFrame(id) {
+				if f, ok := parseLyricsFrame(id, data); ok {
+					lyrics = append(lyrics, f)
+				}
+				return
+			}
 			if id == "TXXX" || id == "TXX" {
 				applyUserText(&tags.rg, data)
 				return
 			}
 			applyTag(&tags, id, decodeTextFrame(data), major)
 		})
+	tags.lyrics = lyricsState(lyrics)
 	return tags, ok, err
 }
 

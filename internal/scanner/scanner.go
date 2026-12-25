@@ -398,7 +398,8 @@ type trackInfo struct {
 	track       int
 	disc        int
 	rg          replayGain
-	duration    int // seconds
+	lyrics      string // empty when the format is not read for lyrics
+	duration    int    // seconds
 	bitrate     int // kbps
 	fingerprint string
 }
@@ -437,6 +438,7 @@ func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo,
 		if err != nil {
 			return trackInfo{}, fmt.Errorf("reading ID3 tag: %w", err)
 		}
+		info.lyrics = tags.lyrics
 		if ok {
 			info.title = tags.title
 			info.artist = tags.artist
@@ -602,8 +604,8 @@ func (s *Scanner) upsertSong(conn *sqlite.Conn, t trackInfo, artistID, albumID s
 	return sqlitex.ExecuteTransient(conn, `
 		INSERT INTO song (id, album_id, artist_id, title, track, disc, year, genre,
 		                   duration, size, suffix, bitrate, content_type, path, file_mtime,
-		                   rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, fingerprint)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		                   rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, fingerprint, lyrics)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''))
 		ON CONFLICT(path) DO UPDATE SET
 			title=excluded.title, track=excluded.track, disc=excluded.disc,
 			year=excluded.year, genre=excluded.genre, duration=excluded.duration,
@@ -612,13 +614,13 @@ func (s *Scanner) upsertSong(conn *sqlite.Conn, t trackInfo, artistID, albumID s
 			album_id=excluded.album_id, file_mtime=excluded.file_mtime,
 			rg_track_gain=excluded.rg_track_gain, rg_track_peak=excluded.rg_track_peak,
 			rg_album_gain=excluded.rg_album_gain, rg_album_peak=excluded.rg_album_peak,
-			fingerprint=excluded.fingerprint
+			fingerprint=excluded.fingerprint, lyrics=excluded.lyrics
 	`, &sqlitex.ExecOptions{
 		Args: []any{
 			id, albumID, artistID, t.title, t.track, t.disc, t.year, t.genre,
 			t.duration, t.size, t.ext, t.bitrate, t.contentType, t.path, t.fileMtime,
 			nullable(t.rg.trackGain), nullable(t.rg.trackPeak),
-			nullable(t.rg.albumGain), nullable(t.rg.albumPeak), t.fingerprint,
+			nullable(t.rg.albumGain), nullable(t.rg.albumPeak), t.fingerprint, t.lyrics,
 		},
 	})
 }

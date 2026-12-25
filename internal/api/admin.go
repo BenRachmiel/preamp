@@ -42,7 +42,11 @@ type adminStats struct {
 	SongsZeroDuration   int `json:"songs_zero_duration"`
 	AlbumsNoYear        int `json:"albums_no_year"`
 	AlbumsNoGenre       int `json:"albums_no_genre"`
+	AlbumsMissingLyrics int `json:"albums_missing_lyrics"`
 }
+
+// missingLyrics matches albums (al) with a song that has words but no timed lyrics.
+const missingLyrics = "al.id IN (SELECT album_id FROM song WHERE lyrics IN ('none', 'plain'))"
 
 type createCredentialRequest struct {
 	ClientName string `json:"client_name"`
@@ -258,7 +262,8 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
 		   (SELECT COUNT(*) FROM song WHERE year IS NULL OR year = 0) AS songs_no_year,
 		   (SELECT COUNT(*) FROM song WHERE duration = 0) AS songs_zero_duration,
 		   (SELECT COUNT(*) FROM album WHERE year IS NULL OR year = 0) AS albums_no_year,
-		   (SELECT COUNT(*) FROM album WHERE genre IS NULL OR genre = '') AS albums_no_genre`,
+		   (SELECT COUNT(*) FROM album WHERE genre IS NULL OR genre = '') AS albums_no_genre,
+		   (SELECT COUNT(*) FROM album al WHERE `+missingLyrics+`) AS albums_missing_lyrics`,
 		&sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				stats.Artists = stmt.ColumnInt(0)
@@ -271,6 +276,7 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
 				stats.SongsZeroDuration = stmt.ColumnInt(7)
 				stats.AlbumsNoYear = stmt.ColumnInt(8)
 				stats.AlbumsNoGenre = stmt.ColumnInt(9)
+				stats.AlbumsMissingLyrics = stmt.ColumnInt(10)
 				return nil
 			},
 		})
@@ -296,6 +302,7 @@ var issueTypes = map[string]issueSpec{
 	"albums_missing_art":    {songLevel: false, condition: "al.cover_art IS NULL OR al.cover_art = ''"},
 	"albums_no_year":        {songLevel: false, condition: "al.year IS NULL OR al.year = 0"},
 	"albums_no_genre":       {songLevel: false, condition: "al.genre IS NULL OR al.genre = ''"},
+	"albums_missing_lyrics": {songLevel: false, condition: missingLyrics},
 }
 
 func (s *Server) handleAdminIssues(w http.ResponseWriter, r *http.Request) {

@@ -75,7 +75,8 @@ CREATE TABLE IF NOT EXISTS song (
 	rg_album_gain REAL,
 	rg_album_peak REAL,
 	created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now')),
-	fingerprint  TEXT NOT NULL DEFAULT ''  -- of the audio, tags excluded; see scanner
+	fingerprint  TEXT NOT NULL DEFAULT '', -- of the audio, tags excluded; see scanner
+	lyrics       TEXT  -- synced, plain, instrumental or none; NULL: format not read for them
 );
 CREATE INDEX IF NOT EXISTS idx_song_album ON song(album_id);
 CREATE INDEX IF NOT EXISTS idx_song_title ON song(title);

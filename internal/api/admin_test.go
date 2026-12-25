@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"zombiezen.com/go/sqlite/sqlitex"
+
 	"github.com/BenRachmiel/preamp/internal/scanner"
 )
 
@@ -386,4 +388,51 @@ func TestAdminStatsEmpty(t *testing.T) {
 	if stats.Artists != 0 || stats.Albums != 0 || stats.Songs != 0 {
 		t.Errorf("expected all zeros for empty db, got %+v", stats)
 	}
+}
+
+func TestAdminMissingLyrics(t *testing.T) {
+	srv := testServer(t)
+	seedData(t, srv)
+	set := func(id string, state any) {
+		t.Helper()
+		conn, put, err := srv.db.WriteConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer put()
+		if err := sqlitex.ExecuteTransient(conn, `UPDATE song SET lyrics = ? WHERE id = ?`,
+			&sqlitex.ExecOptions{Args: []any{state, id}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type issues struct {
+		Total int
+		Items []struct{ Name string }
+	}
+	check := func(what string, want ...string) {
+		t.Helper()
+		if got := decodeJSON[adminStats](t, adminGet(t, srv, "/admin/stats", "alice")).AlbumsMissingLyrics; got != len(want) {
+			t.Errorf("%s: stats count = %d, want %d", what, got, len(want))
+		}
+		got := decodeJSON[issues](t, adminGet(t, srv, "/admin/issues?type=albums_missing_lyrics", "alice"))
+		if got.Total != len(want) || len(got.Items) != len(want) {
+			t.Fatalf("%s: got %+v, want %v", what, got, want)
+		}
+		for i, name := range want {
+			if got.Items[i].Name != name {
+				t.Errorf("%s: item %d = %q, want %q", what, i, got.Items[i].Name, name)
+			}
+		}
+	}
+
+	check("not scanned yet")
+	set("s1", "none")
+	set("s2", "none")
+	set("s3", "plain")
+	check("two songs of one album count once", "Gold", "Blue Album")
+	set("s1", "synced")
+	set("s3", "instrumental")
+	check("one song left", "Gold")
+	set("s2", "synced")
+	check("all done")
 }
