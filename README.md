@@ -1,10 +1,19 @@
+<div align="center">
+
+<img src="docs/images/icon.svg" width="88" alt="">
+
 # preamp
 
-A minimal Subsonic API server that replaces Navidrome. Single static binary, scratch container, native OIDC authentication. Does one thing well.
+**A minimal Subsonic server for your own music, with real single sign-on.**
 
-```
-                         14MB binary | 6MB image | 43MB RAM | <1s startup
-```
+[![CI](https://github.com/BenRachmiel/preamp/actions/workflows/ci.yaml/badge.svg)](https://github.com/BenRachmiel/preamp/actions/workflows/ci.yaml)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
+
+16 MB binary &nbsp;·&nbsp; 7 MB image &nbsp;·&nbsp; 27 MB of RAM &nbsp;·&nbsp; serving in under a second
+
+</div>
+
+One static binary in a scratch container. It indexes a music folder, streams it to any Subsonic client, and does nothing else. For a web interface with playback, tag editing, imports and statistics, pair it with [Rig](https://github.com/BenRachmiel/rig).
 
 ## Why
 
@@ -16,19 +25,16 @@ Navidrome is great, but:
 
 preamp solves this with a credential minting model: authenticate via OIDC, mint short-lived Subsonic credentials, hand them to your client. Real SSO without breaking any Subsonic client.
 
-```
-OIDC Provider (Keycloak / Dex / Authelia)
-        |
-        v
-  Management UI --- mint/renew/revoke credentials (per-client, TTL-bound)
-        |
-        v
-  Subsonic API (33 endpoints)
-        |
-    +---+---+
-    v       v
-  SQLite  Music Dir
-  (WAL)   (read-only)
+![Minting, renewing and revoking a login for each client](docs/images/credentials.webp)
+
+```mermaid
+flowchart LR
+    you([You]) -- "sign in" --> oidc[OIDC provider<br/>Keycloak, Dex, Authelia]
+    oidc --> manage[Management UI]
+    manage -- "mints a login with an expiry" --> client([Subsonic client])
+    client --> api[Subsonic API]
+    api --> db[(SQLite)]
+    api -- "read-only" --> music[(Music folder)]
 ```
 
 ## Quick Start
@@ -65,13 +71,14 @@ Chart includes deployment, service, ingress, HTTPRoute (Gateway API), secrets, P
 
 | Metric | Value |
 |--------|-------|
-| Image size (compressed) | 6 MB |
-| Binary size | 14 MB |
-| RAM usage (1500 tracks) | ~43 MB |
-| Startup to serving | < 1s |
-| Scan 1500 tracks | < 1s |
-| Dependencies | 6 (all pure Go) |
-| Lines of Go | ~4500 |
+| Binary size | 16 MB |
+| Image size (compressed) | 7 MB |
+| RAM after indexing 1,500 tracks | 27 MB |
+| First scan of 1,500 tracks | 0.8 s |
+| Startup to serving | < 1 s |
+| Direct dependencies | 6 (all pure Go) |
+
+Measured on a desktop with the music on a local disk. Later scans only read files that changed.
 
 ## Client Compatibility
 
@@ -85,19 +92,24 @@ Tested with (pickiest first):
 
 ## Subsonic API
 
-33 unique endpoints (36 registrations including v1 compatibility aliases).
+34 endpoints, plus v1 aliases of three of them, over GET and POST and with or without `.view`. Responses come as XML or JSON.
 
 | Category | Endpoints |
 |----------|-----------|
 | System | ping, getLicense, getOpenSubsonicExtensions, getUser, getMusicFolders |
 | Browsing | getArtists, getArtist, getAlbum, getSong, getGenres |
 | Search | search3 -- FTS5 full-text, unicode61 tokenizer, diacritics removal, empty-query bulk fetch with offset pagination |
-| Media | stream (Range/206, zero-copy sendfile), download, getCoverArt (lazy resize + disk cache; albums and artists) |
+| Media | stream (Range/206, zero-copy sendfile; optional `startTime` and `duration` in seconds cut a clip without transcoding), download, getCoverArt (lazy resize + disk cache; albums and artists) |
 | Lists | getAlbumList2 (9 sort types), getRandomSongs, getStarred2, getSongsByGenre |
 | Annotation | star, unstar, scrobble (batch), setRating |
 | Playlists | full CRUD |
+| Lyrics | getLyricsBySongId (OpenSubsonic `songLyrics`), synced or plain, from ID3v2 tags |
 | Info | getArtistInfo/2, getAlbumInfo/2, getSimilarSongs/2, getTopSongs |
 | Scanning | startScan, getScanStatus |
+
+### Admin API
+
+A separate port (`:4534`) serves [Rig](https://github.com/BenRachmiel/rig): credentials, scans, listening statistics, and the gaps in the library (missing art, years, genres and synced lyrics). It is internal only; see below.
 
 ## Auth
 
@@ -109,7 +121,7 @@ Three Subsonic auth methods, checked in order:
 
 Credentials are minted via the management UI with configurable TTL (default 7 days), per-client labels, and instant revocation. Failed attempts are limited to 10 per 5 minutes per peer address (forwarding headers are ignored). The limit applies to guessable secrets only: a request presenting a generated secret is always accepted, so clients behind a shared reverse proxy cannot lock each other out.
 
-The admin port trusts the `Remote-User` header. The Helm chart's NetworkPolicy limits it to the rig and gain pods (`networkPolicy.*`); on Cilium clusters that already allow all in-cluster traffic, also set `networkPolicy.ciliumDeny=true`.
+The admin port trusts the `Remote-User` header. The Helm chart's NetworkPolicy limits it to the pods in `networkPolicy.adminClients`; on Cilium clusters that already allow all in-cluster traffic, also set `networkPolicy.ciliumDeny=true`.
 
 ## Management UI
 
@@ -166,17 +178,7 @@ just up / down    # docker compose
 just clean        # remove /tmp/preamp
 ```
 
-### Testing
-
-218 tests across 5 packages:
-
-| Package | Tests | Covers |
-|---------|-------|--------|
-| `internal/api` | 151 | All endpoints, auth, admin API |
-| `internal/manage` | 23 | Sessions, OIDC, secret auth, handlers |
-| `internal/scanner` | 11 | Scan, duration parsing, error recovery |
-| `internal/config` | 9 | Env parsing, validation |
-| `internal/db` | 9 | Schema, connection pools, constraints |
+Tests sit next to the code they cover, and most run against a real SQLite database and real files. CI runs them on every push.
 
 ## Tech Stack
 
@@ -185,7 +187,7 @@ just clean        # remove /tmp/preamp
 | Language | Go (single static binary, `CGO_ENABLED=0`) |
 | Database | SQLite with WAL mode, FTS5 for search |
 | SQLite driver | `zombiezen.com/go/sqlite` (pure Go) |
-| Tag reading | `github.com/dhowden/tag` |
+| Tag reading | Own ID3v2 reader for MP3, `github.com/dhowden/tag` for the rest |
 | OIDC | `github.com/coreos/go-oidc/v3` + `golang.org/x/oauth2` |
 | Image resize | `github.com/disintegration/imaging` |
 | HTTP routing | `net/http` stdlib (Go 1.22+) |
