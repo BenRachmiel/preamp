@@ -59,6 +59,12 @@ echo "admin:yourpassword" > admin-secret
 docker compose up --build
 ```
 
+Or use the published image:
+
+```bash
+docker pull ghcr.io/benrachmiel/preamp/images/preamp-core:latest
+```
+
 ### Helm
 
 ```bash
