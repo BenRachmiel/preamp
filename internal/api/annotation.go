@@ -25,40 +25,23 @@ var starParams = []struct {
 }
 
 func (s *Server) handleStar(r *http.Request) (*SubsonicResponse, error) {
-	username, err := requireUsername(r)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := r.ParseForm(); err != nil {
-		return nil, &apiError{0, "invalid request"}
-	}
-
-	var hasIDs bool
-	for _, sp := range starParams {
-		if len(r.Form[sp.param]) > 0 {
-			hasIDs = true
-			break
-		}
-	}
-	if !hasIDs {
-		return nil, &apiError{10, "missing parameter: id, albumId, or artistId"}
-	}
-
-	conn, put, err := s.db.WriteConn()
-	if err != nil {
-		return nil, err
-	}
-	defer put()
-
-	if err := starInsert(conn, username, r, starParams); err != nil {
-		return nil, err
-	}
-
-	return ok(), nil
+	return s.changeStars(r, func(conn *sqlite.Conn, username, id, itemType string) error {
+		return sqlitex.ExecuteTransient(conn,
+			`INSERT OR IGNORE INTO star (id, user_id, item_id, item_type) VALUES (?, ?, ?, ?)`,
+			&sqlitex.ExecOptions{Args: []any{db.NewID(), username, id, itemType}})
+	})
 }
 
 func (s *Server) handleUnstar(r *http.Request) (*SubsonicResponse, error) {
+	return s.changeStars(r, func(conn *sqlite.Conn, username, id, itemType string) error {
+		return sqlitex.ExecuteTransient(conn,
+			`DELETE FROM star WHERE user_id = ? AND item_id = ? AND item_type = ?`,
+			&sqlitex.ExecOptions{Args: []any{username, id, itemType}})
+	})
+}
+
+// changeStars applies change to every item in the request, in one transaction.
+func (s *Server) changeStars(r *http.Request, change func(conn *sqlite.Conn, username, id, itemType string) error) (_ *SubsonicResponse, err error) {
 	username, err := requireUsername(r)
 	if err != nil {
 		return nil, err
@@ -67,15 +50,7 @@ func (s *Server) handleUnstar(r *http.Request) (*SubsonicResponse, error) {
 	if err := r.ParseForm(); err != nil {
 		return nil, &apiError{0, "invalid request"}
 	}
-
-	var hasIDs bool
-	for _, sp := range starParams {
-		if len(r.Form[sp.param]) > 0 {
-			hasIDs = true
-			break
-		}
-	}
-	if !hasIDs {
+	if len(r.Form["id"])+len(r.Form["albumId"])+len(r.Form["artistId"]) == 0 {
 		return nil, &apiError{10, "missing parameter: id, albumId, or artistId"}
 	}
 
@@ -85,55 +60,18 @@ func (s *Server) handleUnstar(r *http.Request) (*SubsonicResponse, error) {
 	}
 	defer put()
 
-	if err := starDelete(conn, username, r, starParams); err != nil {
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
 		return nil, err
 	}
+	defer endFn(&err)
 
+	for _, sp := range starParams {
+		for _, id := range r.Form[sp.param] {
+			if err := change(conn, username, id, sp.itemType); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return ok(), nil
-}
-
-// starInsert inserts stars for all provided IDs within a single transaction.
-func starInsert(conn *sqlite.Conn, username string, r *http.Request, params []struct {
-	param    string
-	itemType string
-}) (err error) {
-	endFn, err := sqlitex.ImmediateTransaction(conn)
-	if err != nil {
-		return err
-	}
-	defer endFn(&err)
-	for _, sp := range params {
-		for _, id := range r.Form[sp.param] {
-			err := sqlitex.ExecuteTransient(conn,
-				`INSERT OR IGNORE INTO star (id, user_id, item_id, item_type) VALUES (?, ?, ?, ?)`,
-				&sqlitex.ExecOptions{Args: []any{db.NewID(), username, id, sp.itemType}})
-			if err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// starDelete removes stars for all provided IDs within a single transaction.
-func starDelete(conn *sqlite.Conn, username string, r *http.Request, params []struct {
-	param    string
-	itemType string
-}) (err error) {
-	endFn, err := sqlitex.ImmediateTransaction(conn)
-	if err != nil {
-		return err
-	}
-	defer endFn(&err)
-	for _, sp := range params {
-		for _, id := range r.Form[sp.param] {
-			err := sqlitex.ExecuteTransient(conn,
-				`DELETE FROM star WHERE user_id = ? AND item_id = ? AND item_type = ?`,
-				&sqlitex.ExecOptions{Args: []any{username, id, sp.itemType}})
-			if err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

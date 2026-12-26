@@ -7,94 +7,52 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
+// The info and similar-songs endpoints have nothing to tell, but clients expect an
+// answer for any item that exists.
+
 func (s *Server) handleGetArtistInfo2(r *http.Request) (*SubsonicResponse, error) {
-	id, err := requireParam(r, "id")
-	if err != nil {
-		return nil, err
-	}
-
-	conn, put, err := s.db.ReadConn()
-	if err != nil {
-		return nil, err
-	}
-	defer put()
-
-	found := false
-	if err := sqlitex.ExecuteTransient(conn,
-		`SELECT 1 FROM artist WHERE id = ?`,
-		&sqlitex.ExecOptions{
-			Args: []any{id},
-			ResultFunc: func(stmt *sqlite.Stmt) error { found = true; return nil },
-		}); err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, &apiError{70, "artist not found"}
-	}
-
 	resp := ok()
 	resp.ArtistInfo2 = &ArtistInfo2{SimilarArtist: []ArtistID3{}}
-	return resp, nil
+	return resp, s.requireItem(r, itemTypeArtist)
 }
 
 func (s *Server) handleGetAlbumInfo2(r *http.Request) (*SubsonicResponse, error) {
-	id, err := requireParam(r, "id")
-	if err != nil {
-		return nil, err
-	}
-
-	conn, put, err := s.db.ReadConn()
-	if err != nil {
-		return nil, err
-	}
-	defer put()
-
-	found := false
-	if err := sqlitex.ExecuteTransient(conn,
-		`SELECT 1 FROM album WHERE id = ?`,
-		&sqlitex.ExecOptions{
-			Args: []any{id},
-			ResultFunc: func(stmt *sqlite.Stmt) error { found = true; return nil },
-		}); err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, &apiError{70, "album not found"}
-	}
-
 	resp := ok()
 	resp.AlbumInfo = &AlbumInfo{}
-	return resp, nil
+	return resp, s.requireItem(r, itemTypeAlbum)
 }
 
 func (s *Server) handleGetSimilarSongs2(r *http.Request) (*SubsonicResponse, error) {
+	resp := ok()
+	resp.SimilarSongs2 = &SimilarSongs2{Songs: []SongID3{}}
+	return resp, s.requireItem(r, itemTypeSong)
+}
+
+// requireItem fails unless the requested item exists. Item types are also table names.
+func (s *Server) requireItem(r *http.Request, itemType string) error {
 	id, err := requireParam(r, "id")
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer put()
 
 	found := false
-	if err := sqlitex.ExecuteTransient(conn,
-		`SELECT 1 FROM song WHERE id = ?`,
-		&sqlitex.ExecOptions{
-			Args: []any{id},
-			ResultFunc: func(stmt *sqlite.Stmt) error { found = true; return nil },
-		}); err != nil {
-		return nil, err
+	err = sqlitex.ExecuteTransient(conn, "SELECT 1 FROM "+itemType+" WHERE id = ?", &sqlitex.ExecOptions{
+		Args:       []any{id},
+		ResultFunc: func(*sqlite.Stmt) error { found = true; return nil },
+	})
+	if err != nil {
+		return err
 	}
 	if !found {
-		return nil, &apiError{70, "song not found"}
+		return &apiError{70, itemType + " not found"}
 	}
-
-	resp := ok()
-	resp.SimilarSongs2 = &SimilarSongs2{Songs: []SongID3{}}
-	return resp, nil
+	return nil
 }
 
 func (s *Server) handleGetTopSongs(r *http.Request) (*SubsonicResponse, error) {

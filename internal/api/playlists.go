@@ -60,7 +60,8 @@ func (s *Server) handleGetPlaylists(r *http.Request) (*SubsonicResponse, error) 
 }
 
 func (s *Server) handleGetPlaylist(r *http.Request) (*SubsonicResponse, error) {
-	if _, err := requireUsername(r); err != nil {
+	username, err := requireUsername(r)
+	if err != nil {
 		return nil, err
 	}
 
@@ -75,10 +76,21 @@ func (s *Server) handleGetPlaylist(r *http.Request) (*SubsonicResponse, error) {
 	}
 	defer put()
 
+	pl, err := loadPlaylist(conn, id, username)
+	if err != nil {
+		return nil, err
+	}
+
+	resp := ok()
+	resp.Playlist = pl
+	return resp, nil
+}
+
+// loadPlaylist returns a playlist with its songs, which carry the user's stars and ratings.
+func loadPlaylist(conn *sqlite.Conn, id, username string) (*PlaylistWithSongs, error) {
 	var pl PlaylistWithSongs
 	found := false
-
-	err = sqlitex.ExecuteTransient(conn, `
+	err := sqlitex.ExecuteTransient(conn, `
 		SELECT p.id, p.name, p.comment, p.user_id, p.public, p.created_at, p.updated_at
 		FROM playlist p WHERE p.id = ?
 	`, &sqlitex.ExecOptions{
@@ -108,20 +120,12 @@ func (s *Server) handleGetPlaylist(r *http.Request) (*SubsonicResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	pl.SongCount = len(pl.Songs)
-	totalDuration := 0
 	for _, song := range pl.Songs {
-		totalDuration += song.Duration
+		pl.Duration += song.Duration
 	}
-	pl.Duration = totalDuration
-
-	username := usernameFromRequest(r)
 	annotateSongs(conn, username, pl.Songs)
-
-	resp := ok()
-	resp.Playlist = &pl
-	return resp, nil
+	return &pl, nil
 }
 
 func (s *Server) handleCreatePlaylist(r *http.Request) (*SubsonicResponse, error) {
@@ -165,48 +169,14 @@ func (s *Server) handleCreatePlaylist(r *http.Request) (*SubsonicResponse, error
 		return nil, err
 	}
 
-	// Read back the created/updated playlist using the write conn (it can read too).
-	var pl PlaylistWithSongs
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT p.id, p.name, p.comment, p.user_id, p.public, p.created_at, p.updated_at
-		FROM playlist p WHERE p.id = ?
-	`, &sqlitex.ExecOptions{
-		Args: []any{playlistID},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			pl.ID = stmt.ColumnText(0)
-			pl.Name = stmt.ColumnText(1)
-			pl.Comment = stmt.ColumnText(2)
-			pl.Owner = stmt.ColumnText(3)
-			pl.Public = stmt.ColumnInt(4) != 0
-			pl.Created = stmt.ColumnText(5)
-			pl.Changed = stmt.ColumnText(6)
-			return nil
-		},
-	})
+	pl, err := loadPlaylist(conn, playlistID, username)
 	if err != nil {
 		// Playlist was already committed — read-back is best-effort.
 		return ok(), nil
 	}
-
-	pl.Songs, err = queryAll(conn, songFromRow, songSelect+`
-		JOIN playlist_song ps ON ps.song_id = s.id
-		WHERE ps.playlist_id = ? ORDER BY ps.position`, playlistID)
-	if err != nil {
-		// Playlist was already committed — read-back is best-effort.
-		return ok(), nil
-	}
-
-	pl.SongCount = len(pl.Songs)
-	totalDuration := 0
-	for _, song := range pl.Songs {
-		totalDuration += song.Duration
-	}
-	pl.Duration = totalDuration
-
-	annotateSongs(conn, username, pl.Songs)
 
 	resp := ok()
-	resp.Playlist = &pl
+	resp.Playlist = pl
 	return resp, nil
 }
 
