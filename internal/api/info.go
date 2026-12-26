@@ -7,17 +7,15 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-func (s *Server) handleGetArtistInfo2(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetArtistInfo2(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -28,30 +26,26 @@ func (s *Server) handleGetArtistInfo2(w http.ResponseWriter, r *http.Request) {
 			Args: []any{id},
 			ResultFunc: func(stmt *sqlite.Stmt) error { found = true; return nil },
 		}); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	if !found {
-		writeError(w, r, 70, "artist not found")
-		return
+		return nil, &apiError{70, "artist not found"}
 	}
 
 	resp := ok()
 	resp.ArtistInfo2 = &ArtistInfo2{SimilarArtist: []ArtistID3{}}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetAlbumInfo2(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetAlbumInfo2(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -62,30 +56,26 @@ func (s *Server) handleGetAlbumInfo2(w http.ResponseWriter, r *http.Request) {
 			Args: []any{id},
 			ResultFunc: func(stmt *sqlite.Stmt) error { found = true; return nil },
 		}); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	if !found {
-		writeError(w, r, 70, "album not found")
-		return
+		return nil, &apiError{70, "album not found"}
 	}
 
 	resp := ok()
 	resp.AlbumInfo = &AlbumInfo{}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetSimilarSongs2(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetSimilarSongs2(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -96,24 +86,21 @@ func (s *Server) handleGetSimilarSongs2(w http.ResponseWriter, r *http.Request) 
 			Args: []any{id},
 			ResultFunc: func(stmt *sqlite.Stmt) error { found = true; return nil },
 		}); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	if !found {
-		writeError(w, r, 70, "song not found")
-		return
+		return nil, &apiError{70, "song not found"}
 	}
 
 	resp := ok()
 	resp.SimilarSongs2 = &SimilarSongs2{Songs: []SongID3{}}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetTopSongs(w http.ResponseWriter, r *http.Request) {
-	artistName := r.FormValue("artist")
-	if artistName == "" {
-		writeError(w, r, 10, "missing parameter: artist")
-		return
+func (s *Server) handleGetTopSongs(r *http.Request) (*SubsonicResponse, error) {
+	artistName, err := requireParam(r, "artist")
+	if err != nil {
+		return nil, err
 	}
 
 	count := intParam(r, "count", 50)
@@ -123,8 +110,7 @@ func (s *Server) handleGetTopSongs(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -149,8 +135,7 @@ func (s *Server) handleGetTopSongs(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	username := usernameFromRequest(r)
@@ -158,5 +143,5 @@ func (s *Server) handleGetTopSongs(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.TopSongs = &TopSongs{Songs: songs}
-	writeResponse(w, r, resp)
+	return resp, nil
 }

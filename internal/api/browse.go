@@ -10,11 +10,10 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetArtists(r *http.Request) (*SubsonicResponse, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -33,8 +32,7 @@ func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	annotateArtists(conn, usernameFromRequest(r), all)
@@ -57,20 +55,18 @@ func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Artists = &ArtistsID3{Index: indices}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetArtist(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -86,9 +82,11 @@ func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 	})
-	if err != nil || !found {
-		writeError(w, r, 70, "artist not found")
-		return
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, &apiError{70, "artist not found"}
 	}
 
 	err = sqlitex.ExecuteTransient(conn, `
@@ -103,8 +101,7 @@ func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	artist.AlbumCount = len(artist.Albums)
@@ -117,20 +114,18 @@ func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Artist = &artist
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetAlbum(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -161,9 +156,11 @@ func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 	})
-	if err != nil || !found {
-		writeError(w, r, 70, "album not found")
-		return
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, &apiError{70, "album not found"}
 	}
 
 	err = sqlitex.ExecuteTransient(conn, `
@@ -185,8 +182,7 @@ func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	username := usernameFromRequest(r)
@@ -197,20 +193,18 @@ func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Album = &album
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetSong(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetSong(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -234,9 +228,11 @@ func (s *Server) handleGetSong(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 	})
-	if err != nil || !found {
-		writeError(w, r, 70, "song not found")
-		return
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, &apiError{70, "song not found"}
 	}
 
 	username := usernameFromRequest(r)
@@ -246,14 +242,13 @@ func (s *Server) handleGetSong(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Song = &song
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetGenres(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetGenres(r *http.Request) (*SubsonicResponse, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -275,13 +270,12 @@ func (s *Server) handleGetGenres(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	resp := ok()
 	resp.Genres = &Genres{Genres: genres}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
 // artistFromRow maps a standard 4-column artist query result to ArtistID3.

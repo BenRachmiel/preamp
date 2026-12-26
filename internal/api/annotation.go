@@ -24,15 +24,14 @@ var starParams = []struct {
 	{"artistId", itemTypeArtist},
 }
 
-func (s *Server) handleStar(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleStar(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := r.ParseForm(); err != nil {
-		writeError(w, r, 0, "invalid request")
-		return
+		return nil, &apiError{0, "invalid request"}
 	}
 
 	var hasIDs bool
@@ -43,34 +42,30 @@ func (s *Server) handleStar(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !hasIDs {
-		writeError(w, r, 10, "missing parameter: id, albumId, or artistId")
-		return
+		return nil, &apiError{10, "missing parameter: id, albumId, or artistId"}
 	}
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
 	if err := starInsert(conn, username, r, starParams); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
-	writeOK(w, r)
+	return ok(), nil
 }
 
-func (s *Server) handleUnstar(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleUnstar(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := r.ParseForm(); err != nil {
-		writeError(w, r, 0, "invalid request")
-		return
+		return nil, &apiError{0, "invalid request"}
 	}
 
 	var hasIDs bool
@@ -81,23 +76,20 @@ func (s *Server) handleUnstar(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !hasIDs {
-		writeError(w, r, 10, "missing parameter: id, albumId, or artistId")
-		return
+		return nil, &apiError{10, "missing parameter: id, albumId, or artistId"}
 	}
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
 	if err := starDelete(conn, username, r, starParams); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
-	writeOK(w, r)
+	return ok(), nil
 }
 
 // starInsert inserts stars for all provided IDs within a single transaction.

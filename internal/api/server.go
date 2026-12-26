@@ -79,7 +79,7 @@ func (s *Server) SubsonicHandler() http.Handler {
 // AdminHandler returns the handler for the admin API port (:4534).
 func (s *Server) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /admin/playhistory", s.collectorAuth(http.HandlerFunc(s.handlePlayHistory)))
+	mux.Handle("GET /admin/playhistory", s.collectorAuth(s.admin(s.handlePlayHistory)))
 	mux.Handle("/", s.adminAuthMiddleware(s.adminMux))
 
 	// pprof on the admin port — no auth, internal-only.
@@ -140,11 +140,14 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) subsonicRoutes() {
-	sub := func(pattern string, handler func(http.ResponseWriter, *http.Request)) {
+	route := func(pattern string, handler http.HandlerFunc) {
 		s.subsonicMux.HandleFunc("GET /rest/"+pattern, handler)
 		s.subsonicMux.HandleFunc("POST /rest/"+pattern, handler)
 		s.subsonicMux.HandleFunc("GET /rest/"+pattern+".view", handler)
 		s.subsonicMux.HandleFunc("POST /rest/"+pattern+".view", handler)
+	}
+	sub := func(pattern string, handler func(*http.Request) (*SubsonicResponse, error)) {
+		route(pattern, s.subsonic(handler))
 	}
 
 	// System
@@ -165,9 +168,9 @@ func (s *Server) subsonicRoutes() {
 	sub("search3", s.handleSearch3)
 
 	// Media
-	sub("stream", s.handleStream)
-	sub("download", s.handleDownload)
-	sub("getCoverArt", s.handleGetCoverArt)
+	route("stream", s.media(s.handleStream))
+	route("download", s.media(s.handleDownload))
+	route("getCoverArt", s.media(s.handleGetCoverArt))
 
 	// Lists
 	sub("getAlbumList2", s.handleGetAlbumList2)
@@ -206,14 +209,14 @@ func (s *Server) subsonicRoutes() {
 }
 
 func (s *Server) adminRoutes() {
-	s.adminMux.HandleFunc("GET /admin/whoami", s.handleAdminWhoami)
-	s.adminMux.HandleFunc("GET /admin/credentials", s.handleAdminListCredentials)
-	s.adminMux.HandleFunc("POST /admin/credentials", s.handleAdminCreateCredential)
-	s.adminMux.HandleFunc("POST /admin/credentials/{id}/renew", s.handleAdminRenewCredential)
-	s.adminMux.HandleFunc("DELETE /admin/credentials/{id}", s.handleAdminDeleteCredential)
-	s.adminMux.HandleFunc("GET /admin/stats", s.handleAdminStats)
-	s.adminMux.HandleFunc("GET /admin/listening", s.handleListening)
-	s.adminMux.HandleFunc("GET /admin/issues", s.handleAdminIssues)
-	s.adminMux.HandleFunc("GET /admin/scan", s.handleAdminGetScanStatus)
-	s.adminMux.HandleFunc("POST /admin/scan", s.handleAdminStartScan)
+	s.adminMux.HandleFunc("GET /admin/whoami", s.admin(s.handleAdminWhoami))
+	s.adminMux.HandleFunc("GET /admin/credentials", s.admin(s.handleAdminListCredentials))
+	s.adminMux.HandleFunc("POST /admin/credentials", s.admin(s.handleAdminCreateCredential))
+	s.adminMux.HandleFunc("POST /admin/credentials/{id}/renew", s.admin(s.handleAdminRenewCredential))
+	s.adminMux.HandleFunc("DELETE /admin/credentials/{id}", s.admin(s.handleAdminDeleteCredential))
+	s.adminMux.HandleFunc("GET /admin/stats", s.admin(s.handleAdminStats))
+	s.adminMux.HandleFunc("GET /admin/listening", s.admin(s.handleListening))
+	s.adminMux.HandleFunc("GET /admin/issues", s.admin(s.handleAdminIssues))
+	s.adminMux.HandleFunc("GET /admin/scan", s.admin(s.handleAdminGetScanStatus))
+	s.adminMux.HandleFunc("POST /admin/scan", s.admin(s.handleAdminStartScan))
 }

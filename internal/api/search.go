@@ -9,7 +9,7 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleSearch3(r *http.Request) (*SubsonicResponse, error) {
 	// Strip surrounding quotes — Symfonium sends query="" (literal quotes).
 	query := strings.TrimSpace(strings.Trim(r.FormValue("query"), "\""))
 	matching, containing := ftsQuery(query), "%"+likeEscaper.Replace(query)+"%"
@@ -23,8 +23,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -66,8 +65,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	// Search albums
@@ -102,8 +100,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	// Search songs — use FTS5 when query is non-empty, plain scan otherwise.
@@ -144,8 +141,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	username := usernameFromRequest(r)
@@ -155,7 +151,7 @@ func (s *Server) handleSearch3(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.SearchResult3 = &result
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
 // ftsQuery matches rows that have every word of the query at the start of a word,

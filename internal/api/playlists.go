@@ -11,16 +11,15 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-func (s *Server) handleGetPlaylists(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleGetPlaylists(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -52,31 +51,27 @@ func (s *Server) handleGetPlaylists(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	resp := ok()
 	resp.Playlists = &Playlists{Playlists: playlists}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
-	_, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleGetPlaylist(r *http.Request) (*SubsonicResponse, error) {
+	if _, err := requireUsername(r); err != nil {
+		return nil, err
 	}
 
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -100,9 +95,11 @@ func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 	})
-	if err != nil || !found {
-		writeError(w, r, 70, "playlist not found")
-		return
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, &apiError{70, "playlist not found"}
 	}
 
 	pl.Songs = []SongID3{}
@@ -125,8 +122,7 @@ func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	pl.SongCount = len(pl.Songs)
@@ -141,18 +137,17 @@ func (s *Server) handleGetPlaylist(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Playlist = &pl
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleCreatePlaylist(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := r.ParseForm(); err != nil {
-		writeError(w, r, 0, "invalid request")
-		return
+		return nil, &apiError{0, "invalid request"}
 	}
 
 	playlistID := r.FormValue("playlistId")
@@ -161,30 +156,28 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 
 	const maxPlaylistSongs = 10_000
 	if len(songIDs) > maxPlaylistSongs {
-		writeError(w, r, 0, fmt.Sprintf("too many songs: %d (max %d)", len(songIDs), maxPlaylistSongs))
-		return
+		return nil, &apiError{0, fmt.Sprintf("too many songs: %d (max %d)", len(songIDs), maxPlaylistSongs)}
 	}
 
 	// Subsonic spec: playlistId = update existing, otherwise name is required.
 	if playlistID == "" && name == "" {
-		writeError(w, r, 10, "missing parameter: name or playlistId")
-		return
+		return nil, &apiError{10, "missing parameter: name or playlistId"}
 	}
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
-	if playlistID != "" && !requireOwnPlaylist(w, r, conn, playlistID, username) {
-		return
+	if playlistID != "" {
+		if err := requireOwnPlaylist(conn, playlistID, username); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
 	if playlistID != "" {
@@ -195,8 +188,7 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 				&sqlitex.ExecOptions{Args: []any{name, playlistID, username}})
 			if err != nil {
 				sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-				writeError(w, r, 0, "database error")
-				return
+				return nil, err
 			}
 		}
 		err = sqlitex.ExecuteTransient(conn,
@@ -204,8 +196,7 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 			&sqlitex.ExecOptions{Args: []any{playlistID}})
 		if err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			writeError(w, r, 0, "database error")
-			return
+			return nil, err
 		}
 	} else {
 		playlistID = db.NewID()
@@ -214,8 +205,7 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 			&sqlitex.ExecOptions{Args: []any{playlistID, username, name}})
 		if err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			writeError(w, r, 0, "database error")
-			return
+			return nil, err
 		}
 	}
 
@@ -225,14 +215,12 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 			&sqlitex.ExecOptions{Args: []any{playlistID, songID, i}})
 		if err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			writeError(w, r, 0, "database error")
-			return
+			return nil, err
 		}
 	}
 
 	if err := sqlitex.ExecuteTransient(conn, "COMMIT", nil); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
 	// Read back the created/updated playlist using the write conn (it can read too).
@@ -255,8 +243,7 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		// Playlist was already committed — read-back is best-effort.
-		writeOK(w, r)
-		return
+		return ok(), nil
 	}
 
 	err = sqlitex.ExecuteTransient(conn, `
@@ -279,8 +266,7 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		// Playlist was already committed — read-back is best-effort.
-		writeOK(w, r)
-		return
+		return ok(), nil
 	}
 
 	pl.SongCount = len(pl.Songs)
@@ -294,40 +280,36 @@ func (s *Server) handleCreatePlaylist(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Playlist = &pl
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleUpdatePlaylist(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := r.ParseForm(); err != nil {
-		writeError(w, r, 0, "invalid request")
-		return
+		return nil, &apiError{0, "invalid request"}
 	}
 
-	playlistID := r.FormValue("playlistId")
-	if playlistID == "" {
-		writeError(w, r, 10, "missing parameter: playlistId")
-		return
+	playlistID, err := requireParam(r, "playlistId")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
-	if !requireOwnPlaylist(w, r, conn, playlistID, username) {
-		return
+	if err := requireOwnPlaylist(conn, playlistID, username); err != nil {
+		return nil, err
 	}
 
 	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
 	// Update metadata fields if provided.
@@ -337,8 +319,7 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 			&sqlitex.ExecOptions{Args: []any{name, playlistID, username}})
 		if err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			writeError(w, r, 0, "database error")
-			return
+			return nil, err
 		}
 	}
 	if comment, ok := r.Form["comment"]; ok {
@@ -347,8 +328,7 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 			&sqlitex.ExecOptions{Args: []any{comment[0], playlistID, username}})
 		if err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			writeError(w, r, 0, "database error")
-			return
+			return nil, err
 		}
 	}
 	if pub, ok := r.Form["public"]; ok {
@@ -361,8 +341,7 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 			&sqlitex.ExecOptions{Args: []any{pubVal, playlistID, username}})
 		if err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			writeError(w, r, 0, "database error")
-			return
+			return nil, err
 		}
 	}
 
@@ -382,15 +361,13 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 				&sqlitex.ExecOptions{Args: []any{playlistID, idx}})
 			if err != nil {
 				sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-				writeError(w, r, 0, "database error")
-				return
+				return nil, err
 			}
 		}
 		// Resequence positions.
 		if err := resequencePlaylist(conn, playlistID); err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			writeError(w, r, 0, "database error")
-			return
+			return nil, err
 		}
 	}
 
@@ -410,8 +387,7 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 			})
 		if err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			writeError(w, r, 0, "database error")
-			return
+			return nil, err
 		}
 		for i, songID := range addIDs {
 			err = sqlitex.ExecuteTransient(conn,
@@ -419,46 +395,41 @@ func (s *Server) handleUpdatePlaylist(w http.ResponseWriter, r *http.Request) {
 				&sqlitex.ExecOptions{Args: []any{playlistID, songID, maxPos + 1 + i}})
 			if err != nil {
 				sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-				writeError(w, r, 0, "database error")
-				return
+				return nil, err
 			}
 		}
 	}
 
 	if err := sqlitex.ExecuteTransient(conn, "COMMIT", nil); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
-	writeOK(w, r)
+	return ok(), nil
 }
 
-func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleDeletePlaylist(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
-	if !requireOwnPlaylist(w, r, conn, id, username) {
-		return
+	if err := requireOwnPlaylist(conn, id, username); err != nil {
+		return nil, err
 	}
 
 	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
 	// Delete songs first (no CASCADE without PRAGMA foreign_keys).
@@ -467,8 +438,7 @@ func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
 		&sqlitex.ExecOptions{Args: []any{id}})
 	if err != nil {
 		sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
 	err = sqlitex.ExecuteTransient(conn,
@@ -476,34 +446,30 @@ func (s *Server) handleDeletePlaylist(w http.ResponseWriter, r *http.Request) {
 		&sqlitex.ExecOptions{Args: []any{id, username}})
 	if err != nil {
 		sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
 	if err := sqlitex.ExecuteTransient(conn, "COMMIT", nil); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
-	writeOK(w, r)
+	return ok(), nil
 }
 
-// requireOwnPlaylist reports whether the playlist exists and belongs to the user,
-// writing the error response if not.
-func requireOwnPlaylist(w http.ResponseWriter, r *http.Request, conn *sqlite.Conn, playlistID, username string) bool {
+// requireOwnPlaylist fails unless the playlist exists and belongs to the user.
+func requireOwnPlaylist(conn *sqlite.Conn, playlistID, username string) error {
 	found := false
 	err := sqlitex.ExecuteTransient(conn, `SELECT 1 FROM playlist WHERE id = ? AND user_id = ?`, &sqlitex.ExecOptions{
 		Args:       []any{playlistID, username},
 		ResultFunc: func(*sqlite.Stmt) error { found = true; return nil },
 	})
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return false
+		return err
 	}
 	if !found {
-		writeError(w, r, 70, "playlist not found")
+		return &apiError{70, "playlist not found"}
 	}
-	return found
+	return nil
 }
 
 // resequencePlaylist renumbers positions to be contiguous starting from 0.

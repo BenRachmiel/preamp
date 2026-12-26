@@ -11,10 +11,9 @@ func (s *Server) SetScanner(sc *scanner.Scanner) {
 	s.scanner = sc
 }
 
-func (s *Server) handleStartScan(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleStartScan(r *http.Request) (*SubsonicResponse, error) {
 	if s.scanner == nil {
-		writeError(w, r, 0, "scanner not configured")
-		return
+		return nil, &apiError{0, "scanner not configured"}
 	}
 
 	go func() {
@@ -25,10 +24,10 @@ func (s *Server) handleStartScan(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.ScanStatus = &ScanStatus{Scanning: true}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetScanStatus(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetScanStatus(r *http.Request) (*SubsonicResponse, error) {
 	resp := ok()
 	if s.scanner != nil {
 		resp.ScanStatus = &ScanStatus{
@@ -38,5 +37,5 @@ func (s *Server) handleGetScanStatus(w http.ResponseWriter, r *http.Request) {
 	} else {
 		resp.ScanStatus = &ScanStatus{Scanning: false}
 	}
-	writeResponse(w, r, resp)
+	return resp, nil
 }

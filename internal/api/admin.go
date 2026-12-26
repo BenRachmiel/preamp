@@ -62,17 +62,17 @@ func adminUsername(r *http.Request) string {
 	return ""
 }
 
-func (s *Server) handleAdminWhoami(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdminWhoami(w http.ResponseWriter, r *http.Request) error {
 	writeJSON(w, http.StatusOK, map[string]string{"username": adminUsername(r)})
+	return nil
 }
 
-func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Request) error {
 	username := adminUsername(r)
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 	defer put()
 
@@ -88,30 +88,26 @@ func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Reque
 			},
 		})
 	if err != nil {
-		s.log.Error("list credentials", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 
 	writeJSON(w, http.StatusOK, creds)
+	return nil
 }
 
-func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Request) error {
 	username := adminUsername(r)
 
 	var req createCredentialRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
-		return
+		return &apiError{http.StatusBadRequest, "invalid JSON body"}
 	}
 
 	secret := randomBase62(32)
 
 	hashed, err := bcrypt.GenerateFromPassword([]byte(secret), bcrypt.DefaultCost)
 	if err != nil {
-		s.log.Error("bcrypt hash", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
+		return err
 	}
 
 	var encrypted []byte
@@ -119,9 +115,7 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 	if req.LegacyAuth {
 		encrypted, err = auth.EncryptPassword(s.cfg.EncryptionKey, secret)
 		if err != nil {
-			s.log.Error("encrypting password", "err", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-			return
+			return err
 		}
 		legacyFlag = 1
 	}
@@ -142,9 +136,7 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		s.log.Error("WriteConn", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
+		return err
 	}
 	err = sqlitex.ExecuteTransient(conn,
 		`INSERT INTO credential (id, username, hashed_api_key, encrypted_password, client_name, legacy_auth, expires_at, api_key_digest)
@@ -152,9 +144,7 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 		&sqlitex.ExecOptions{Args: []any{id, username, hashed, encrypted, req.ClientName, legacyFlag, expiresAt, auth.KeyDigest(secret)}})
 	put()
 	if err != nil {
-		s.log.Error("insert credential", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
+		return err
 	}
 
 	expiresAtStr := ""
@@ -171,9 +161,10 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 		Secret:     secret,
 	}
 	writeJSON(w, http.StatusCreated, cred)
+	return nil
 }
 
-func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Request) error {
 	username := adminUsername(r)
 	id := r.PathValue("id")
 
@@ -181,9 +172,7 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		s.log.Error("WriteConn", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
+		return err
 	}
 
 	var changed int
@@ -193,34 +182,28 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 	changed = conn.Changes()
 	put()
 	if err != nil {
-		s.log.Error("renew credential", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
+		return err
 	}
 	if changed == 0 {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "credential not found"})
-		return
+		return &apiError{http.StatusNotFound, "credential not found"}
 	}
 
 	// Read back the updated credential.
 	cred, err := s.getAdminCredential(id, username)
 	if err != nil {
-		s.log.Error("get credential after renew", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
+		return err
 	}
 	writeJSON(w, http.StatusOK, cred)
+	return nil
 }
 
-func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Request) error {
 	username := adminUsername(r)
 	id := r.PathValue("id")
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		s.log.Error("WriteConn", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
+		return err
 	}
 
 	err = sqlitex.ExecuteTransient(conn,
@@ -229,24 +212,21 @@ func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Requ
 	changed := conn.Changes()
 	put()
 	if err != nil {
-		s.log.Error("delete credential", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
+		return err
 	}
 	if changed == 0 {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "credential not found"})
-		return
+		return &apiError{http.StatusNotFound, "credential not found"}
 	}
 
 	s.flushAPIKeyCache()
 	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
-func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) error {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 	defer put()
 
@@ -281,12 +261,11 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 	if err != nil {
-		s.log.Error("admin stats query", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 
 	writeJSON(w, http.StatusOK, stats)
+	return nil
 }
 
 type issueSpec struct {
@@ -305,12 +284,11 @@ var issueTypes = map[string]issueSpec{
 	"albums_missing_lyrics": {songLevel: false, condition: missingLyrics},
 }
 
-func (s *Server) handleAdminIssues(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdminIssues(w http.ResponseWriter, r *http.Request) error {
 	issueType := r.URL.Query().Get("type")
 	spec, ok := issueTypes[issueType]
 	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown issue type"})
-		return
+		return &apiError{http.StatusBadRequest, "unknown issue type"}
 	}
 
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -324,8 +302,7 @@ func (s *Server) handleAdminIssues(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 	defer put()
 
@@ -344,9 +321,7 @@ func (s *Server) handleAdminIssues(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		s.log.Error("admin issues count", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 
 	prefix := s.cfg.MusicDir
@@ -389,9 +364,7 @@ func (s *Server) handleAdminIssues(w http.ResponseWriter, r *http.Request) {
 				},
 			})
 		if err != nil {
-			s.log.Error("admin issues query", "err", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-			return
+			return err
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 	} else {
@@ -421,26 +394,25 @@ func (s *Server) handleAdminIssues(w http.ResponseWriter, r *http.Request) {
 				},
 			})
 		if err != nil {
-			s.log.Error("admin issues query", "err", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-			return
+			return err
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 	}
+	return nil
 }
 
-func (s *Server) handleAdminGetScanStatus(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdminGetScanStatus(w http.ResponseWriter, r *http.Request) error {
 	if s.scanner == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"scanning": false, "count": 0})
-		return
+		return nil
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"scanning": s.scanner.Scanning(), "count": s.scanner.Count()})
+	return nil
 }
 
-func (s *Server) handleAdminStartScan(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleAdminStartScan(w http.ResponseWriter, r *http.Request) error {
 	if s.scanner == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not configured"})
-		return
+		return &apiError{http.StatusServiceUnavailable, "scanner not configured"}
 	}
 	go func() {
 		if err := s.scanner.Run(); err != nil {
@@ -448,6 +420,7 @@ func (s *Server) handleAdminStartScan(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	writeJSON(w, http.StatusOK, map[string]any{"scanning": true, "count": s.scanner.Count()})
+	return nil
 }
 
 // --- play history (collector endpoint) ---
@@ -493,7 +466,7 @@ type playHistoryEntry struct {
 	Artist   string `json:"artist"`
 }
 
-func (s *Server) handlePlayHistory(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePlayHistory(w http.ResponseWriter, r *http.Request) error {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 {
@@ -505,8 +478,7 @@ func (s *Server) handlePlayHistory(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 	defer put()
 
@@ -545,12 +517,11 @@ func (s *Server) handlePlayHistory(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 	if err != nil {
-		s.log.Error("play history query", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+	return nil
 }
 
 // --- helpers ---

@@ -9,28 +9,25 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-func (s *Server) handleScrobble(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleScrobble(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := r.ParseForm(); err != nil {
-		writeError(w, r, 0, "invalid request")
-		return
+		return nil, &apiError{0, "invalid request"}
 	}
 
 	ids := r.Form["id"]
 	if len(ids) == 0 {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+		return nil, &apiError{10, "missing parameter: id"}
 	}
 
 	// submission=false is a now-playing notification, not a play. The spec
 	// defaults submission to true.
 	if r.Form.Get("submission") == "false" {
-		writeOK(w, r)
-		return
+		return ok(), nil
 	}
 
 	// Parse optional time params (epoch ms, one per id).
@@ -38,14 +35,12 @@ func (s *Server) handleScrobble(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
 	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
 	recorded := 0
@@ -62,8 +57,7 @@ func (s *Server) handleScrobble(w http.ResponseWriter, r *http.Request) {
 			&sqlitex.ExecOptions{Args: []any{db.NewID(), username, playedAt, songID}})
 		if err != nil {
 			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			writeError(w, r, 0, "database error")
-			return
+			return nil, err
 		}
 		if conn.Changes() == 0 {
 			// Deleted since it was played. The other plays still count.
@@ -74,13 +68,11 @@ func (s *Server) handleScrobble(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := sqlitex.ExecuteTransient(conn, "COMMIT", nil); err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
 	if recorded == 0 {
-		writeError(w, r, 70, "song not found")
-		return
+		return nil, &apiError{70, "song not found"}
 	}
-	writeOK(w, r)
+	return ok(), nil
 }

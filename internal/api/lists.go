@@ -7,11 +7,10 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
-	listType := r.FormValue("type")
-	if listType == "" {
-		writeError(w, r, 10, "missing parameter: type")
-		return
+func (s *Server) handleGetAlbumList2(r *http.Request) (*SubsonicResponse, error) {
+	listType, err := requireParam(r, "type")
+	if err != nil {
+		return nil, err
 	}
 
 	size := intParam(r, "size", 10)
@@ -22,8 +21,7 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -70,10 +68,9 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 			ORDER BY al.year LIMIT ? OFFSET ?`
 		args = []any{fromYear, toYear, size, offset}
 	case "byGenre":
-		genre := r.FormValue("genre")
-		if genre == "" {
-			writeError(w, r, 10, "missing parameter: genre")
-			return
+		genre, err := requireParam(r, "genre")
+		if err != nil {
+			return nil, err
 		}
 		query = `
 			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
@@ -83,9 +80,9 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 			ORDER BY al.name COLLATE NOCASE LIMIT ? OFFSET ?`
 		args = []any{genre, size, offset}
 	case "starred":
-		username, have := requireUsername(w, r)
-		if !have {
-			return
+		username, err := requireUsername(r)
+		if err != nil {
+			return nil, err
 		}
 		query = `
 			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
@@ -97,9 +94,9 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 			ORDER BY st.created_at DESC LIMIT ? OFFSET ?`
 		args = []any{username, itemTypeAlbum, size, offset}
 	case "recent":
-		username, have := requireUsername(w, r)
-		if !have {
-			return
+		username, err := requireUsername(r)
+		if err != nil {
+			return nil, err
 		}
 		query = `
 			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
@@ -113,9 +110,9 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 			ORDER BY MAX(ph.played_at) DESC LIMIT ? OFFSET ?`
 		args = []any{username, size, offset}
 	case "frequent":
-		username, have := requireUsername(w, r)
-		if !have {
-			return
+		username, err := requireUsername(r)
+		if err != nil {
+			return nil, err
 		}
 		query = `
 			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
@@ -129,8 +126,7 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 			ORDER BY COUNT(*) DESC LIMIT ? OFFSET ?`
 		args = []any{username, size, offset}
 	default:
-		writeError(w, r, 0, "unknown list type: "+listType)
-		return
+		return nil, &apiError{0, "unknown list type: " + listType}
 	}
 
 	albums := []AlbumID3{}
@@ -142,18 +138,17 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	annotateAlbums(conn, usernameFromRequest(r), albums)
 
 	resp := ok()
 	resp.AlbumList2 = &AlbumList2{Albums: albums}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetRandomSongs(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetRandomSongs(r *http.Request) (*SubsonicResponse, error) {
 	size := intParam(r, "size", 10)
 	if size > 500 {
 		size = 500
@@ -161,8 +156,7 @@ func (s *Server) handleGetRandomSongs(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -184,8 +178,7 @@ func (s *Server) handleGetRandomSongs(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	username := usernameFromRequest(r)
@@ -193,19 +186,18 @@ func (s *Server) handleGetRandomSongs(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.RandomSongs = &RandomSongs{Songs: songs}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleGetStarred2(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -232,8 +224,7 @@ func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	// Starred albums
@@ -253,8 +244,7 @@ func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	// Starred songs
@@ -277,8 +267,7 @@ func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	annotateSongs(conn, username, result.Songs)
@@ -287,14 +276,13 @@ func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Starred2 = &result
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetSongsByGenre(w http.ResponseWriter, r *http.Request) {
-	genre := r.FormValue("genre")
-	if genre == "" {
-		writeError(w, r, 10, "missing parameter: genre")
-		return
+func (s *Server) handleGetSongsByGenre(r *http.Request) (*SubsonicResponse, error) {
+	genre, err := requireParam(r, "genre")
+	if err != nil {
+		return nil, err
 	}
 
 	count := intParam(r, "count", 10)
@@ -305,8 +293,7 @@ func (s *Server) handleGetSongsByGenre(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -330,8 +317,7 @@ func (s *Server) handleGetSongsByGenre(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	username := usernameFromRequest(r)
@@ -339,5 +325,5 @@ func (s *Server) handleGetSongsByGenre(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.SongsByGenre = &SongsByGenre{Songs: songs}
-	writeResponse(w, r, resp)
+	return resp, nil
 }

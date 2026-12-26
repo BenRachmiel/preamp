@@ -7,21 +7,18 @@ import (
 	"github.com/BenRachmiel/preamp/internal/scanner"
 )
 
-func (s *Server) handleGetLyricsBySongId(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetLyricsBySongId(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	filePath, _, err := s.songFile(id)
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	if filePath == "" {
-		writeError(w, r, 70, "song not found")
-		return
+		return nil, &apiError{70, "song not found"}
 	}
 
 	f, err := os.Open(filePath)
@@ -30,8 +27,7 @@ func (s *Server) handleGetLyricsBySongId(w http.ResponseWriter, r *http.Request)
 		// Return empty lyrics list rather than error — file may have been moved
 		resp := ok()
 		resp.LyricsList = &LyricsList{}
-		writeResponse(w, r, resp)
-		return
+		return resp, nil
 	}
 	defer f.Close()
 
@@ -40,13 +36,12 @@ func (s *Server) handleGetLyricsBySongId(w http.ResponseWriter, r *http.Request)
 		s.log.Error("reading lyrics", "path", filePath, "err", err)
 		resp := ok()
 		resp.LyricsList = &LyricsList{}
-		writeResponse(w, r, resp)
-		return
+		return resp, nil
 	}
 
 	resp := ok()
 	resp.LyricsList = toLyricsList(lyricFrames)
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
 func toLyricsList(frames []scanner.LyricFrame) *LyricsList {

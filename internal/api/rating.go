@@ -6,28 +6,25 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-func (s *Server) handleSetRating(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleSetRating(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	rating := intParam(r, "rating", -1)
 	if rating < 0 || rating > 5 {
-		writeError(w, r, 10, "rating must be between 0 and 5")
-		return
+		return nil, &apiError{10, "rating must be between 0 and 5"}
 	}
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -42,9 +39,8 @@ func (s *Server) handleSetRating(w http.ResponseWriter, r *http.Request) {
 			&sqlitex.ExecOptions{Args: []any{username, id, rating}})
 	}
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 
-	writeOK(w, r)
+	return ok(), nil
 }
