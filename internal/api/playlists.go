@@ -87,14 +87,15 @@ func (s *Server) handleGetPlaylist(r *http.Request) (*SubsonicResponse, error) {
 }
 
 // loadPlaylist returns a playlist with its songs, which carry the user's stars and ratings.
+// Another user's playlist is not found unless it is public.
 func loadPlaylist(conn *sqlite.Conn, id, username string) (*PlaylistWithSongs, error) {
 	var pl PlaylistWithSongs
 	found := false
 	err := sqlitex.ExecuteTransient(conn, `
 		SELECT p.id, p.name, p.comment, p.user_id, p.public, p.created_at, p.updated_at
-		FROM playlist p WHERE p.id = ?
+		FROM playlist p WHERE p.id = ? AND (p.user_id = ? OR p.public)
 	`, &sqlitex.ExecOptions{
-		Args: []any{id},
+		Args: []any{id, username},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			pl.ID = stmt.ColumnText(0)
 			pl.Name = stmt.ColumnText(1)

@@ -268,3 +268,31 @@ func TestPlaylistChangesRequireOwnership(t *testing.T) {
 		})
 	}
 }
+
+func TestGetPlaylistOfAnotherUser(t *testing.T) {
+	srv := testServer(t)
+	seedData(t, srv)
+
+	created := getJSON(t, srv, "/rest/createPlaylist?u=alice&name=Mine&songId=s1")
+	id := created["playlist"].(map[string]any)["id"].(string)
+
+	expect := func(user, status string) {
+		t.Helper()
+		resp := getJSON(t, srv, "/rest/getPlaylist?u="+user+"&id="+id)
+		if resp["status"] != status {
+			t.Errorf("%s: status %v, want %s", user, resp["status"], status)
+		}
+		if e, _ := resp["error"].(map[string]any); status == "failed" && e["code"] != float64(70) {
+			t.Errorf("%s: error %v, want code 70", user, e)
+		}
+	}
+
+	expect("alice", "ok")
+	expect("bob", "failed")
+
+	getJSON(t, srv, "/rest/updatePlaylist?u=alice&playlistId="+id+"&public=true")
+	expect("bob", "ok")
+
+	getJSON(t, srv, "/rest/updatePlaylist?u=alice&playlistId="+id+"&public=false")
+	expect("bob", "failed")
+}
