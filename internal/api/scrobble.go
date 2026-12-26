@@ -9,7 +9,7 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-func (s *Server) handleScrobble(r *http.Request) (*SubsonicResponse, error) {
+func (s *Server) handleScrobble(r *http.Request) (_ *SubsonicResponse, err error) {
 	username, err := requireUsername(r)
 	if err != nil {
 		return nil, err
@@ -39,9 +39,11 @@ func (s *Server) handleScrobble(r *http.Request) (*SubsonicResponse, error) {
 	}
 	defer put()
 
-	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
 		return nil, err
 	}
+	defer endFn(&err)
 
 	recorded := 0
 	for i, songID := range ids {
@@ -56,7 +58,6 @@ func (s *Server) handleScrobble(r *http.Request) (*SubsonicResponse, error) {
 			 SELECT ?, id, ?, ? FROM song WHERE id = ?`,
 			&sqlitex.ExecOptions{Args: []any{db.NewID(), username, playedAt, songID}})
 		if err != nil {
-			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 			return nil, err
 		}
 		if conn.Changes() == 0 {
@@ -65,10 +66,6 @@ func (s *Server) handleScrobble(r *http.Request) (*SubsonicResponse, error) {
 			continue
 		}
 		recorded++
-	}
-
-	if err := sqlitex.ExecuteTransient(conn, "COMMIT", nil); err != nil {
-		return nil, err
 	}
 
 	if recorded == 0 {

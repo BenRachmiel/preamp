@@ -96,42 +96,44 @@ func (s *Server) handleUnstar(r *http.Request) (*SubsonicResponse, error) {
 func starInsert(conn *sqlite.Conn, username string, r *http.Request, params []struct {
 	param    string
 	itemType string
-}) error {
-	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
+}) (err error) {
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
 		return err
 	}
+	defer endFn(&err)
 	for _, sp := range params {
 		for _, id := range r.Form[sp.param] {
 			err := sqlitex.ExecuteTransient(conn,
 				`INSERT OR IGNORE INTO star (id, user_id, item_id, item_type) VALUES (?, ?, ?, ?)`,
 				&sqlitex.ExecOptions{Args: []any{db.NewID(), username, id, sp.itemType}})
 			if err != nil {
-				sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 				return err
 			}
 		}
 	}
-	return sqlitex.ExecuteTransient(conn, "COMMIT", nil)
+	return nil
 }
 
 // starDelete removes stars for all provided IDs within a single transaction.
 func starDelete(conn *sqlite.Conn, username string, r *http.Request, params []struct {
 	param    string
 	itemType string
-}) error {
-	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
+}) (err error) {
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
 		return err
 	}
+	defer endFn(&err)
 	for _, sp := range params {
 		for _, id := range r.Form[sp.param] {
 			err := sqlitex.ExecuteTransient(conn,
 				`DELETE FROM star WHERE user_id = ? AND item_id = ? AND item_type = ?`,
 				&sqlitex.ExecOptions{Args: []any{username, id, sp.itemType}})
 			if err != nil {
-				sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 				return err
 			}
 		}
 	}
-	return sqlitex.ExecuteTransient(conn, "COMMIT", nil)
+	return nil
 }

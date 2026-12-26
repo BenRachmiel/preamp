@@ -176,50 +176,8 @@ func (s *Server) handleCreatePlaylist(r *http.Request) (*SubsonicResponse, error
 		}
 	}
 
-	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
-		return nil, err
-	}
-
-	if playlistID != "" {
-		// Update existing: clear songs, optionally update name.
-		if name != "" {
-			err = sqlitex.ExecuteTransient(conn,
-				`UPDATE playlist SET name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now') WHERE id = ? AND user_id = ?`,
-				&sqlitex.ExecOptions{Args: []any{name, playlistID, username}})
-			if err != nil {
-				sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-				return nil, err
-			}
-		}
-		err = sqlitex.ExecuteTransient(conn,
-			`DELETE FROM playlist_song WHERE playlist_id = ?`,
-			&sqlitex.ExecOptions{Args: []any{playlistID}})
-		if err != nil {
-			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			return nil, err
-		}
-	} else {
-		playlistID = db.NewID()
-		err = sqlitex.ExecuteTransient(conn,
-			`INSERT INTO playlist (id, user_id, name) VALUES (?, ?, ?)`,
-			&sqlitex.ExecOptions{Args: []any{playlistID, username, name}})
-		if err != nil {
-			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			return nil, err
-		}
-	}
-
-	for i, songID := range songIDs {
-		err = sqlitex.ExecuteTransient(conn,
-			`INSERT INTO playlist_song (playlist_id, song_id, position) VALUES (?, ?, ?)`,
-			&sqlitex.ExecOptions{Args: []any{playlistID, songID, i}})
-		if err != nil {
-			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-			return nil, err
-		}
-	}
-
-	if err := sqlitex.ExecuteTransient(conn, "COMMIT", nil); err != nil {
+	playlistID, err = savePlaylist(conn, username, playlistID, name, songIDs)
+	if err != nil {
 		return nil, err
 	}
 
@@ -283,7 +241,53 @@ func (s *Server) handleCreatePlaylist(r *http.Request) (*SubsonicResponse, error
 	return resp, nil
 }
 
-func (s *Server) handleUpdatePlaylist(r *http.Request) (*SubsonicResponse, error) {
+// savePlaylist replaces a playlist's songs, and its name if one is given. Without an
+// ID it creates the playlist. It returns the ID.
+func savePlaylist(conn *sqlite.Conn, username, playlistID, name string, songIDs []string) (_ string, err error) {
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
+		return "", err
+	}
+	defer endFn(&err)
+
+	if playlistID != "" {
+		// Update existing: clear songs, optionally update name.
+		if name != "" {
+			err = sqlitex.ExecuteTransient(conn,
+				`UPDATE playlist SET name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now') WHERE id = ? AND user_id = ?`,
+				&sqlitex.ExecOptions{Args: []any{name, playlistID, username}})
+			if err != nil {
+				return "", err
+			}
+		}
+		err = sqlitex.ExecuteTransient(conn,
+			`DELETE FROM playlist_song WHERE playlist_id = ?`,
+			&sqlitex.ExecOptions{Args: []any{playlistID}})
+		if err != nil {
+			return "", err
+		}
+	} else {
+		playlistID = db.NewID()
+		err = sqlitex.ExecuteTransient(conn,
+			`INSERT INTO playlist (id, user_id, name) VALUES (?, ?, ?)`,
+			&sqlitex.ExecOptions{Args: []any{playlistID, username, name}})
+		if err != nil {
+			return "", err
+		}
+	}
+
+	for i, songID := range songIDs {
+		err = sqlitex.ExecuteTransient(conn,
+			`INSERT INTO playlist_song (playlist_id, song_id, position) VALUES (?, ?, ?)`,
+			&sqlitex.ExecOptions{Args: []any{playlistID, songID, i}})
+		if err != nil {
+			return "", err
+		}
+	}
+	return playlistID, nil
+}
+
+func (s *Server) handleUpdatePlaylist(r *http.Request) (_ *SubsonicResponse, err error) {
 	username, err := requireUsername(r)
 	if err != nil {
 		return nil, err
@@ -308,9 +312,11 @@ func (s *Server) handleUpdatePlaylist(r *http.Request) (*SubsonicResponse, error
 		return nil, err
 	}
 
-	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
 		return nil, err
 	}
+	defer endFn(&err)
 
 	// Update metadata fields if provided.
 	if name := r.FormValue("name"); name != "" {
@@ -318,7 +324,6 @@ func (s *Server) handleUpdatePlaylist(r *http.Request) (*SubsonicResponse, error
 			`UPDATE playlist SET name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now') WHERE id = ? AND user_id = ?`,
 			&sqlitex.ExecOptions{Args: []any{name, playlistID, username}})
 		if err != nil {
-			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 			return nil, err
 		}
 	}
@@ -327,7 +332,6 @@ func (s *Server) handleUpdatePlaylist(r *http.Request) (*SubsonicResponse, error
 			`UPDATE playlist SET comment = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now') WHERE id = ? AND user_id = ?`,
 			&sqlitex.ExecOptions{Args: []any{comment[0], playlistID, username}})
 		if err != nil {
-			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 			return nil, err
 		}
 	}
@@ -340,7 +344,6 @@ func (s *Server) handleUpdatePlaylist(r *http.Request) (*SubsonicResponse, error
 			`UPDATE playlist SET public = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now') WHERE id = ? AND user_id = ?`,
 			&sqlitex.ExecOptions{Args: []any{pubVal, playlistID, username}})
 		if err != nil {
-			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 			return nil, err
 		}
 	}
@@ -360,13 +363,11 @@ func (s *Server) handleUpdatePlaylist(r *http.Request) (*SubsonicResponse, error
 				`DELETE FROM playlist_song WHERE playlist_id = ? AND position = ?`,
 				&sqlitex.ExecOptions{Args: []any{playlistID, idx}})
 			if err != nil {
-				sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 				return nil, err
 			}
 		}
 		// Resequence positions.
 		if err := resequencePlaylist(conn, playlistID); err != nil {
-			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 			return nil, err
 		}
 	}
@@ -386,7 +387,6 @@ func (s *Server) handleUpdatePlaylist(r *http.Request) (*SubsonicResponse, error
 				},
 			})
 		if err != nil {
-			sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 			return nil, err
 		}
 		for i, songID := range addIDs {
@@ -394,20 +394,15 @@ func (s *Server) handleUpdatePlaylist(r *http.Request) (*SubsonicResponse, error
 				`INSERT INTO playlist_song (playlist_id, song_id, position) VALUES (?, ?, ?)`,
 				&sqlitex.ExecOptions{Args: []any{playlistID, songID, maxPos + 1 + i}})
 			if err != nil {
-				sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 				return nil, err
 			}
 		}
 	}
 
-	if err := sqlitex.ExecuteTransient(conn, "COMMIT", nil); err != nil {
-		return nil, err
-	}
-
 	return ok(), nil
 }
 
-func (s *Server) handleDeletePlaylist(r *http.Request) (*SubsonicResponse, error) {
+func (s *Server) handleDeletePlaylist(r *http.Request) (_ *SubsonicResponse, err error) {
 	username, err := requireUsername(r)
 	if err != nil {
 		return nil, err
@@ -428,16 +423,17 @@ func (s *Server) handleDeletePlaylist(r *http.Request) (*SubsonicResponse, error
 		return nil, err
 	}
 
-	if err := sqlitex.ExecuteTransient(conn, "BEGIN", nil); err != nil {
+	endFn, err := sqlitex.ImmediateTransaction(conn)
+	if err != nil {
 		return nil, err
 	}
+	defer endFn(&err)
 
 	// Delete songs first (no CASCADE without PRAGMA foreign_keys).
 	err = sqlitex.ExecuteTransient(conn,
 		`DELETE FROM playlist_song WHERE playlist_id = ?`,
 		&sqlitex.ExecOptions{Args: []any{id}})
 	if err != nil {
-		sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
 		return nil, err
 	}
 
@@ -445,11 +441,6 @@ func (s *Server) handleDeletePlaylist(r *http.Request) (*SubsonicResponse, error
 		`DELETE FROM playlist WHERE id = ? AND user_id = ?`,
 		&sqlitex.ExecOptions{Args: []any{id, username}})
 	if err != nil {
-		sqlitex.ExecuteTransient(conn, "ROLLBACK", nil)
-		return nil, err
-	}
-
-	if err := sqlitex.ExecuteTransient(conn, "COMMIT", nil); err != nil {
 		return nil, err
 	}
 
