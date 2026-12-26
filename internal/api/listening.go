@@ -78,22 +78,20 @@ type listeningResponse struct {
 // user are included. Days and hours follow the caller's wall clock: zone is an
 // IANA name such as Europe/Amsterdam, which follows daylight saving; without it,
 // tz is a fixed offset in minutes east of UTC.
-func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
-	bad := func(msg string) { writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg}) }
+func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) error {
+	bad := func(msg string) error { return &apiError{http.StatusBadRequest, msg} }
 
 	rng := r.URL.Query().Get("range")
 	switch rng {
 	case "7d", "30d", "90d", "1y", "all":
 	default:
-		bad("range must be one of 7d, 30d, 90d, 1y, all")
-		return
+		return bad("range must be one of 7d, 30d, 90d, 1y, all")
 	}
 	tz := 0
 	if v := r.URL.Query().Get("tz"); v != "" {
 		var err error
 		if tz, err = strconv.Atoi(v); err != nil || tz < -maxTZMinutes || tz > maxTZMinutes {
-			bad("tz must be minutes east of UTC between -840 and 840")
-			return
+			return bad("tz must be minutes east of UTC between -840 and 840")
 		}
 	}
 	loc := time.FixedZone("", tz*60)
@@ -101,24 +99,20 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 		var err error
 		// "Local" would silently mean the server's zone.
 		if loc, err = time.LoadLocation(zone); err != nil || zone == "Local" {
-			bad("zone must be an IANA time zone name")
-			return
+			return bad("zone must be an IANA time zone name")
 		}
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 	defer put()
 
 	today := dateOf(time.Now().In(loc))
 	start, bucket, ok, err := listeningStart(conn, rng, today, loc)
 	if err != nil {
-		s.log.Error("listening window", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 	since := allTimeSince
 	if rng != "all" {
@@ -196,9 +190,7 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 		})
 
 	if err = errors.Join(err, parseErr); err != nil {
-		s.log.Error("listening query", "err", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
-		return
+		return err
 	}
 
 	if ok { // zero-fill so charts get a continuous axis
@@ -216,6 +208,7 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+	return nil
 }
 
 // dateOf returns t's calendar date as midnight UTC. Calendar arithmetic is done

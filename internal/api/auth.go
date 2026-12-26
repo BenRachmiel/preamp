@@ -102,15 +102,13 @@ func usernameFromRequest(r *http.Request) string {
 	return r.FormValue("u")
 }
 
-// requireUsername extracts the authenticated username or writes a Subsonic
-// error and returns false. Use at the top of per-user handlers.
-func requireUsername(w http.ResponseWriter, r *http.Request) (string, bool) {
+// requireUsername returns the authenticated username. Use at the top of per-user handlers.
+func requireUsername(r *http.Request) (string, error) {
 	u := usernameFromRequest(r)
 	if u == "" {
-		writeError(w, r, 10, "missing parameter: u")
-		return "", false
+		return "", &apiError{10, "missing parameter: u"}
 	}
-	return u, true
+	return u, nil
 }
 
 // credential holds a row from the credential table.

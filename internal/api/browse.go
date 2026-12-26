@@ -10,31 +10,17 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 )
 
-func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetArtists(r *http.Request) (*SubsonicResponse, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
-	var all []ArtistID3
-
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT a.id, a.name, COUNT(al.id) as album_count, a.cover_art
-		FROM artist a
-		JOIN album al ON al.artist_id = a.id
-		GROUP BY a.id
-		ORDER BY a.name COLLATE NOCASE
-	`, &sqlitex.ExecOptions{
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			all = append(all, artistFromRow(stmt))
-			return nil
-		},
-	})
+	// The albumless are left out
+	all, err := queryAll(conn, artistFromRow, artistSelect+`GROUP BY a.id HAVING COUNT(al.id) > 0 ORDER BY a.name COLLATE NOCASE`)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	annotateArtists(conn, usernameFromRequest(r), all)
@@ -57,20 +43,18 @@ func (s *Server) handleGetArtists(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Artists = &ArtistsID3{Index: indices}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetArtist(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -86,25 +70,16 @@ func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 	})
-	if err != nil || !found {
-		writeError(w, r, 70, "artist not found")
-		return
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, &apiError{70, "artist not found"}
 	}
 
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT al.id, al.name, ?, ?, al.year, al.genre,
-		       al.cover_art, al.song_count, al.duration, al.created_at
-		FROM album al WHERE al.artist_id = ? ORDER BY al.year, al.name
-	`, &sqlitex.ExecOptions{
-		Args: []any{artist.Name, artist.ID, id},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			artist.Albums = append(artist.Albums, albumFromRow(stmt))
-			return nil
-		},
-	})
+	artist.Albums, err = queryAll(conn, albumFromRow, albumSelect+`WHERE al.artist_id = ? ORDER BY al.year, al.name`, id)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	artist.AlbumCount = len(artist.Albums)
@@ -117,33 +92,25 @@ func (s *Server) handleGetArtist(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Artist = &artist
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetAlbum(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
 	var album AlbumWithSongsID3
 	found := false
 
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-		       al.cover_art, al.song_count, al.duration, al.created_at
-		FROM album al
-		JOIN artist a ON a.id = al.artist_id
-		WHERE al.id = ?
-	`, &sqlitex.ExecOptions{
+	err = sqlitex.ExecuteTransient(conn, albumSelect+`WHERE al.id = ?`, &sqlitex.ExecOptions{
 		Args: []any{id},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			al := albumFromRow(stmt)
@@ -161,32 +128,17 @@ func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 	})
-	if err != nil || !found {
-		writeError(w, r, 70, "album not found")
-		return
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, &apiError{70, "album not found"}
 	}
 
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
-		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art,
-		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
-		FROM song s
-		JOIN artist a ON a.id = s.artist_id
-		JOIN album al ON al.id = s.album_id
-		WHERE s.album_id = ?
-		ORDER BY MAX(COALESCE(s.disc, 0), 1), s.track, s.path
-	`, &sqlitex.ExecOptions{
-		Args: []any{id},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			song := songFromRow(stmt)
-			album.Songs = append(album.Songs, song)
-			return nil
-		},
-	})
+	album.Songs, err = queryAll(conn, songFromRow, songSelect+`
+		WHERE s.album_id = ? ORDER BY MAX(COALESCE(s.disc, 0), 1), s.track, s.path`, id)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	username := usernameFromRequest(r)
@@ -197,95 +149,55 @@ func (s *Server) handleGetAlbum(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Album = &album
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetSong(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetSong(r *http.Request) (*SubsonicResponse, error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
-	var song SongID3
-	found := false
-
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
-		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art,
-		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
-		FROM song s
-		JOIN artist a ON a.id = s.artist_id
-		JOIN album al ON al.id = s.album_id
-		WHERE s.id = ?
-	`, &sqlitex.ExecOptions{
-		Args: []any{id},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			song = songFromRow(stmt)
-			found = true
-			return nil
-		},
-	})
-	if err != nil || !found {
-		writeError(w, r, 70, "song not found")
-		return
+	songs, err := queryAll(conn, songFromRow, songSelect+`WHERE s.id = ?`, id)
+	if err != nil {
+		return nil, err
 	}
-
-	username := usernameFromRequest(r)
-	songs := []SongID3{song}
-	annotateSongs(conn, username, songs)
-	song = songs[0]
+	if len(songs) == 0 {
+		return nil, &apiError{70, "song not found"}
+	}
+	annotateSongs(conn, usernameFromRequest(r), songs)
 
 	resp := ok()
-	resp.Song = &song
-	writeResponse(w, r, resp)
+	resp.Song = &songs[0]
+	return resp, nil
 }
 
-func (s *Server) handleGetGenres(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetGenres(r *http.Request) (*SubsonicResponse, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
-	genres := []Genre{}
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT genre, COUNT(*) as song_count, COUNT(DISTINCT album_id) as album_count
-		FROM song
-		WHERE genre != ''
-		GROUP BY genre
-		ORDER BY genre
-	`, &sqlitex.ExecOptions{
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			genres = append(genres, Genre{
-				Name:       stmt.ColumnText(0),
-				SongCount:  stmt.ColumnInt(1),
-				AlbumCount: stmt.ColumnInt(2),
-			})
-			return nil
-		},
-	})
+	genres, err := queryAll(conn, func(stmt *sqlite.Stmt) Genre {
+		return Genre{Name: stmt.ColumnText(0), SongCount: stmt.ColumnInt(1), AlbumCount: stmt.ColumnInt(2)}
+	}, `SELECT genre, COUNT(*), COUNT(DISTINCT album_id) FROM song WHERE genre != '' GROUP BY genre ORDER BY genre`)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	resp := ok()
 	resp.Genres = &Genres{Genres: genres}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-// artistFromRow maps a standard 4-column artist query result to ArtistID3.
-// Column order: a.id, a.name, album count, a.cover_art
+// artistFromRow maps a row of an artistSelect query.
 func artistFromRow(stmt *sqlite.Stmt) ArtistID3 {
 	a := ArtistID3{
 		ID:         stmt.ColumnText(0),
@@ -298,10 +210,7 @@ func artistFromRow(stmt *sqlite.Stmt) ArtistID3 {
 	return a
 }
 
-// albumFromRow maps a standard 10-column album query result to AlbumID3.
-// Column order: al.id, al.name, a.name, a.id, al.year, al.genre,
-//
-//	al.cover_art, al.song_count, al.duration, al.created_at
+// albumFromRow maps a row of an albumSelect query.
 func albumFromRow(stmt *sqlite.Stmt) AlbumID3 {
 	a := AlbumID3{
 		ID:        stmt.ColumnText(0),
@@ -320,12 +229,7 @@ func albumFromRow(stmt *sqlite.Stmt) AlbumID3 {
 	return a
 }
 
-// songFromRow maps a standard 21-column song query result to SongID3.
-// Column order: s.id, s.title, s.track, s.disc, s.year, s.genre,
-//
-//	s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-//	a.name, a.id, al.name, al.id, al.cover_art,
-//	s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
+// songFromRow maps a row of a songSelect query.
 func songFromRow(stmt *sqlite.Stmt) SongID3 {
 	s := SongID3{
 		ID:          stmt.ColumnText(0),

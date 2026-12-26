@@ -298,8 +298,8 @@ type LyricLine struct {
 
 // --- Response helpers ---
 
-func ok() SubsonicResponse {
-	return SubsonicResponse{
+func ok() *SubsonicResponse {
+	return &SubsonicResponse{
 		Status:        "ok",
 		Version:       APIVersion,
 		Type:          ServerName,
@@ -308,7 +308,7 @@ func ok() SubsonicResponse {
 	}
 }
 
-func errResponse(code int, msg string) SubsonicResponse {
+func errResponse(code int, msg string) *SubsonicResponse {
 	resp := ok()
 	resp.Status = "failed"
 	resp.Error = &APIError{Code: code, Message: msg}
@@ -317,7 +317,7 @@ func errResponse(code int, msg string) SubsonicResponse {
 
 // jsonWrapper handles the non-standard {"subsonic-response": ...} JSON wrapping.
 type jsonWrapper struct {
-	Response SubsonicResponse `json:"subsonic-response"`
+	Response *SubsonicResponse `json:"subsonic-response"`
 }
 
 // responseFormat extracts the "f" query parameter without depending on
@@ -332,7 +332,7 @@ func responseFormat(r *http.Request) string {
 	return "xml"
 }
 
-func writeResponse(w http.ResponseWriter, r *http.Request, resp SubsonicResponse) {
+func writeResponse(w http.ResponseWriter, r *http.Request, resp *SubsonicResponse) {
 	format := responseFormat(r)
 
 	switch format {
@@ -350,10 +350,6 @@ func writeResponse(w http.ResponseWriter, r *http.Request, resp SubsonicResponse
 			return
 		}
 	}
-}
-
-func writeOK(w http.ResponseWriter, r *http.Request) {
-	writeResponse(w, r, ok())
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, code int, msg string) {

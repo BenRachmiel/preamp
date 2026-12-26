@@ -2,30 +2,29 @@ package api
 
 import "net/http"
 
-func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, r)
+func (s *Server) handlePing(r *http.Request) (*SubsonicResponse, error) {
+	return ok(), nil
 }
 
-func (s *Server) handleGetLicense(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetLicense(r *http.Request) (*SubsonicResponse, error) {
 	resp := ok()
 	resp.License = &License{Valid: true}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetOpenSubsonicExtensions(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetOpenSubsonicExtensions(r *http.Request) (*SubsonicResponse, error) {
 	resp := ok()
 	resp.OpenSubsonicExt = []OpenSubsonicExt{
 		{Name: "apiKeyAuthentication", Versions: []int{1}},
 		{Name: "songLyrics", Versions: []int{1}},
 	}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetUser(r *http.Request) (*SubsonicResponse, error) {
 	username := r.FormValue("username")
 	if username == "" {
-		writeError(w, r, 10, "missing required param: username")
-		return
+		return nil, &apiError{10, "missing required param: username"}
 	}
 	resp := ok()
 	resp.User = &User{
@@ -44,15 +43,15 @@ func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		ShareRole:         true,
 		Folder:            []int{1},
 	}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetMusicFolders(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetMusicFolders(r *http.Request) (*SubsonicResponse, error) {
 	resp := ok()
 	resp.MusicFolders = &MusicFolders{
 		Folders: []MusicFolder{
 			{ID: 1, Name: "Music"},
 		},
 	}
-	writeResponse(w, r, resp)
+	return resp, nil
 }

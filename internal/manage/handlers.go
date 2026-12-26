@@ -1,3 +1,8 @@
+// Package manage is the built-in credential UI: server-rendered pages with HTMX, at /manage/.
+//
+// It overlaps with the admin API and the separate UIs on purpose. It is the fallback for
+// people who run preamp on its own, say with Symfonium, and don't want to deploy a separate
+// UI just to mint credentials.
 package manage
 
 import (

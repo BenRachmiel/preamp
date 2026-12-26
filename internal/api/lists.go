@@ -1,17 +1,11 @@
 package api
 
-import (
-	"net/http"
+import "net/http"
 
-	"zombiezen.com/go/sqlite"
-	"zombiezen.com/go/sqlite/sqlitex"
-)
-
-func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
-	listType := r.FormValue("type")
-	if listType == "" {
-		writeError(w, r, 10, "missing parameter: type")
-		return
+func (s *Server) handleGetAlbumList2(r *http.Request) (*SubsonicResponse, error) {
+	listType, err := requireParam(r, "type")
+	if err != nil {
+		return nil, err
 	}
 
 	size := intParam(r, "size", 10)
@@ -22,8 +16,7 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
@@ -32,128 +25,88 @@ func (s *Server) handleGetAlbumList2(w http.ResponseWriter, r *http.Request) {
 
 	switch listType {
 	case "random":
-		query = `
-			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-			       al.cover_art, al.song_count, al.duration, al.created_at
-			FROM album al JOIN artist a ON a.id = al.artist_id
+		query = albumSelect + `
 			ORDER BY RANDOM() LIMIT ?`
 		args = []any{size}
 	case "newest":
-		query = `
-			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-			       al.cover_art, al.song_count, al.duration, al.created_at
-			FROM album al JOIN artist a ON a.id = al.artist_id
+		query = albumSelect + `
 			ORDER BY al.created_at DESC LIMIT ? OFFSET ?`
 		args = []any{size, offset}
 	case "alphabeticalByName":
-		query = `
-			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-			       al.cover_art, al.song_count, al.duration, al.created_at
-			FROM album al JOIN artist a ON a.id = al.artist_id
+		query = albumSelect + `
 			ORDER BY al.name COLLATE NOCASE LIMIT ? OFFSET ?`
 		args = []any{size, offset}
 	case "alphabeticalByArtist":
-		query = `
-			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-			       al.cover_art, al.song_count, al.duration, al.created_at
-			FROM album al JOIN artist a ON a.id = al.artist_id
+		query = albumSelect + `
 			ORDER BY a.name COLLATE NOCASE, al.name COLLATE NOCASE LIMIT ? OFFSET ?`
 		args = []any{size, offset}
 	case "byYear":
 		fromYear := intParam(r, "fromYear", 0)
 		toYear := intParam(r, "toYear", 9999)
-		query = `
-			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-			       al.cover_art, al.song_count, al.duration, al.created_at
-			FROM album al JOIN artist a ON a.id = al.artist_id
+		query = albumSelect + `
 			WHERE al.year BETWEEN ? AND ?
 			ORDER BY al.year LIMIT ? OFFSET ?`
 		args = []any{fromYear, toYear, size, offset}
 	case "byGenre":
-		genre := r.FormValue("genre")
-		if genre == "" {
-			writeError(w, r, 10, "missing parameter: genre")
-			return
+		genre, err := requireParam(r, "genre")
+		if err != nil {
+			return nil, err
 		}
-		query = `
-			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-			       al.cover_art, al.song_count, al.duration, al.created_at
-			FROM album al JOIN artist a ON a.id = al.artist_id
+		query = albumSelect + `
 			WHERE al.genre = ?
 			ORDER BY al.name COLLATE NOCASE LIMIT ? OFFSET ?`
 		args = []any{genre, size, offset}
 	case "starred":
-		username, have := requireUsername(w, r)
-		if !have {
-			return
+		username, err := requireUsername(r)
+		if err != nil {
+			return nil, err
 		}
-		query = `
-			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-			       al.cover_art, al.song_count, al.duration, al.created_at
-			FROM star st
-			JOIN album al ON al.id = st.item_id
-			JOIN artist a ON a.id = al.artist_id
+		query = albumSelect + `
+			JOIN star st ON st.item_id = al.id
 			WHERE st.user_id = ? AND st.item_type = ?
 			ORDER BY st.created_at DESC LIMIT ? OFFSET ?`
 		args = []any{username, itemTypeAlbum, size, offset}
 	case "recent":
-		username, have := requireUsername(w, r)
-		if !have {
-			return
+		username, err := requireUsername(r)
+		if err != nil {
+			return nil, err
 		}
-		query = `
-			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-			       al.cover_art, al.song_count, al.duration, al.created_at
-			FROM play_history ph
-			JOIN song s ON s.id = ph.song_id
-			JOIN album al ON al.id = s.album_id
-			JOIN artist a ON a.id = al.artist_id
+		query = albumSelect + `
+			JOIN song s ON s.album_id = al.id
+			JOIN play_history ph ON ph.song_id = s.id
 			WHERE ph.user_id = ?
 			GROUP BY al.id
 			ORDER BY MAX(ph.played_at) DESC LIMIT ? OFFSET ?`
 		args = []any{username, size, offset}
 	case "frequent":
-		username, have := requireUsername(w, r)
-		if !have {
-			return
+		username, err := requireUsername(r)
+		if err != nil {
+			return nil, err
 		}
-		query = `
-			SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-			       al.cover_art, al.song_count, al.duration, al.created_at
-			FROM play_history ph
-			JOIN song s ON s.id = ph.song_id
-			JOIN album al ON al.id = s.album_id
-			JOIN artist a ON a.id = al.artist_id
+		query = albumSelect + `
+			JOIN song s ON s.album_id = al.id
+			JOIN play_history ph ON ph.song_id = s.id
 			WHERE ph.user_id = ?
 			GROUP BY al.id
 			ORDER BY COUNT(*) DESC LIMIT ? OFFSET ?`
 		args = []any{username, size, offset}
 	default:
-		writeError(w, r, 0, "unknown list type: "+listType)
-		return
+		return nil, &apiError{0, "unknown list type: " + listType}
 	}
 
-	albums := []AlbumID3{}
-	err = sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{
-		Args: args,
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			albums = append(albums, albumFromRow(stmt))
-			return nil
-		},
-	})
+	albums, err := queryAll(conn, albumFromRow, query, args...)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	annotateAlbums(conn, usernameFromRequest(r), albums)
 
 	resp := ok()
 	resp.AlbumList2 = &AlbumList2{Albums: albums}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetRandomSongs(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetRandomSongs(r *http.Request) (*SubsonicResponse, error) {
 	size := intParam(r, "size", 10)
 	if size > 500 {
 		size = 500
@@ -161,31 +114,13 @@ func (s *Server) handleGetRandomSongs(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
-	songs := []SongID3{}
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
-		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art,
-		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
-		FROM song s
-		JOIN artist a ON a.id = s.artist_id
-		JOIN album al ON al.id = s.album_id
-		ORDER BY RANDOM() LIMIT ?
-	`, &sqlitex.ExecOptions{
-		Args: []any{size},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			songs = append(songs, songFromRow(stmt))
-			return nil
-		},
-	})
+	songs, err := queryAll(conn, songFromRow, songSelect+`ORDER BY RANDOM() LIMIT ?`, size)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	username := usernameFromRequest(r)
@@ -193,92 +128,42 @@ func (s *Server) handleGetRandomSongs(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.RandomSongs = &RandomSongs{Songs: songs}
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
-	username, have := requireUsername(w, r)
-	if !have {
-		return
+func (s *Server) handleGetStarred2(r *http.Request) (*SubsonicResponse, error) {
+	username, err := requireUsername(r)
+	if err != nil {
+		return nil, err
 	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
-	result := Starred2{
-		Artists: []ArtistID3{},
-		Albums:  []AlbumID3{},
-		Songs:   []SongID3{},
-	}
-
-	// Starred artists
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT a.id, a.name, COUNT(al.id) as album_count, a.cover_art
-		FROM star st
-		JOIN artist a ON a.id = st.item_id
-		LEFT JOIN album al ON al.artist_id = a.id
+	var result Starred2
+	result.Artists, err = queryAll(conn, artistFromRow, artistSelect+`
+		JOIN star st ON st.item_id = a.id
 		WHERE st.user_id = ? AND st.item_type = ?
-		GROUP BY a.id
-		ORDER BY st.created_at DESC
-	`, &sqlitex.ExecOptions{
-		Args: []any{username, itemTypeArtist},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			result.Artists = append(result.Artists, artistFromRow(stmt))
-			return nil
-		},
-	})
+		GROUP BY a.id ORDER BY st.created_at DESC`, username, itemTypeArtist)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
-
-	// Starred albums
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT al.id, al.name, a.name, a.id, al.year, al.genre,
-		       al.cover_art, al.song_count, al.duration, al.created_at
-		FROM star st
-		JOIN album al ON al.id = st.item_id
-		JOIN artist a ON a.id = al.artist_id
+	result.Albums, err = queryAll(conn, albumFromRow, albumSelect+`
+		JOIN star st ON st.item_id = al.id
 		WHERE st.user_id = ? AND st.item_type = ?
-		ORDER BY st.created_at DESC
-	`, &sqlitex.ExecOptions{
-		Args: []any{username, itemTypeAlbum},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			result.Albums = append(result.Albums, albumFromRow(stmt))
-			return nil
-		},
-	})
+		ORDER BY st.created_at DESC`, username, itemTypeAlbum)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
-
-	// Starred songs
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
-		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art,
-		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
-		FROM star st
-		JOIN song s ON s.id = st.item_id
-		JOIN artist a ON a.id = s.artist_id
-		JOIN album al ON al.id = s.album_id
+	result.Songs, err = queryAll(conn, songFromRow, songSelect+`
+		JOIN star st ON st.item_id = s.id
 		WHERE st.user_id = ? AND st.item_type = ?
-		ORDER BY st.created_at DESC
-	`, &sqlitex.ExecOptions{
-		Args: []any{username, itemTypeSong},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			result.Songs = append(result.Songs, songFromRow(stmt))
-			return nil
-		},
-	})
+		ORDER BY st.created_at DESC`, username, itemTypeSong)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	annotateSongs(conn, username, result.Songs)
@@ -287,14 +172,13 @@ func (s *Server) handleGetStarred2(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.Starred2 = &result
-	writeResponse(w, r, resp)
+	return resp, nil
 }
 
-func (s *Server) handleGetSongsByGenre(w http.ResponseWriter, r *http.Request) {
-	genre := r.FormValue("genre")
-	if genre == "" {
-		writeError(w, r, 10, "missing parameter: genre")
-		return
+func (s *Server) handleGetSongsByGenre(r *http.Request) (*SubsonicResponse, error) {
+	genre, err := requireParam(r, "genre")
+	if err != nil {
+		return nil, err
 	}
 
 	count := intParam(r, "count", 10)
@@ -305,33 +189,14 @@ func (s *Server) handleGetSongsByGenre(w http.ResponseWriter, r *http.Request) {
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return
+		return nil, err
 	}
 	defer put()
 
-	songs := []SongID3{}
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
-		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art,
-		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
-		FROM song s
-		JOIN artist a ON a.id = s.artist_id
-		JOIN album al ON al.id = s.album_id
-		WHERE s.genre = ?
-		ORDER BY s.title COLLATE NOCASE
-		LIMIT ? OFFSET ?
-	`, &sqlitex.ExecOptions{
-		Args: []any{genre, count, offset},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			songs = append(songs, songFromRow(stmt))
-			return nil
-		},
-	})
+	songs, err := queryAll(conn, songFromRow, songSelect+`
+		WHERE s.genre = ? ORDER BY s.title COLLATE NOCASE LIMIT ? OFFSET ?`, genre, count, offset)
 	if err != nil {
-		writeError(w, r, 0, "query error")
-		return
+		return nil, err
 	}
 
 	username := usernameFromRequest(r)
@@ -339,5 +204,5 @@ func (s *Server) handleGetSongsByGenre(w http.ResponseWriter, r *http.Request) {
 
 	resp := ok()
 	resp.SongsByGenre = &SongsByGenre{Songs: songs}
-	writeResponse(w, r, resp)
+	return resp, nil
 }

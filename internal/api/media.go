@@ -24,7 +24,7 @@ import (
 // If both are present and the format supports native slicing, only that
 // portion is returned. Otherwise the full file is served.
 
-func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) error {
 	startStr := r.FormValue("startTime")
 	durStr := r.FormValue("duration")
 
@@ -32,18 +32,17 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		startTime, err1 := strconv.ParseFloat(startStr, 64)
 		dur, err2 := strconv.ParseFloat(durStr, 64)
 		if err1 == nil && err2 == nil && startTime >= 0 && dur > 0 {
-			s.serveSlicedAudio(w, r, startTime, dur)
-			return
+			return s.serveSlicedAudio(w, r, startTime, dur)
 		}
 	}
-	s.serveAudioFile(w, r)
+	return s.serveAudioFile(w, r)
 }
 
 // serveSlicedAudio attempts format-aware slicing; falls back to full-file serve.
-func (s *Server) serveSlicedAudio(w http.ResponseWriter, r *http.Request, startTime, duration float64) {
-	f, stat, contentType, ok := s.openSong(w, r)
-	if !ok {
-		return
+func (s *Server) serveSlicedAudio(w http.ResponseWriter, r *http.Request, startTime, duration float64) error {
+	f, stat, contentType, err := s.openSong(r)
+	if err != nil {
+		return err
 	}
 	defer f.Close()
 
@@ -65,55 +64,51 @@ func (s *Server) serveSlicedAudio(w http.ResponseWriter, r *http.Request, startT
 		w.Header().Set("Content-Type", contentType)
 		http.ServeContent(w, r, f.Name(), stat.ModTime(), f)
 	}
+	return nil
 }
 
-func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
-	s.serveAudioFile(w, r)
+func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) error {
+	return s.serveAudioFile(w, r)
 }
 
-func (s *Server) serveAudioFile(w http.ResponseWriter, r *http.Request) {
-	f, stat, contentType, ok := s.openSong(w, r)
-	if !ok {
-		return
+func (s *Server) serveAudioFile(w http.ResponseWriter, r *http.Request) error {
+	f, stat, contentType, err := s.openSong(r)
+	if err != nil {
+		return err
 	}
 	defer f.Close()
 
 	w.Header().Set("Content-Type", contentType)
 	// http.ServeContent handles Range requests, Content-Length, sendfile.
 	http.ServeContent(w, r, f.Name(), stat.ModTime(), f)
+	return nil
 }
 
-// openSong opens the audio file of the requested song. If it cannot, it writes
-// the error response and returns false.
-func (s *Server) openSong(w http.ResponseWriter, r *http.Request) (f *os.File, stat os.FileInfo, contentType string, ok bool) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return nil, nil, "", false
+// openSong opens the audio file of the requested song.
+func (s *Server) openSong(r *http.Request) (f *os.File, stat os.FileInfo, contentType string, err error) {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return nil, nil, "", err
 	}
 	path, contentType, err := s.songFile(id)
 	if err != nil {
-		writeError(w, r, 0, "database error")
-		return nil, nil, "", false
+		return nil, nil, "", err
 	}
 	if path == "" {
-		writeError(w, r, 70, "song not found")
-		return nil, nil, "", false
+		return nil, nil, "", &apiError{70, "song not found"}
 	}
 
 	f, err = os.Open(path)
 	if err != nil {
 		s.log.Error("opening audio file", "path", path, "err", err)
-		writeError(w, r, 0, "file not accessible")
-		return nil, nil, "", false
+		return nil, nil, "", &apiError{0, "file not accessible"}
 	}
 	stat, err = f.Stat()
 	if err != nil {
 		f.Close()
-		writeError(w, r, 0, "file not accessible")
-		return nil, nil, "", false
+		return nil, nil, "", &apiError{0, "file not accessible"}
 	}
-	return f, stat, contentType, true
+	return f, stat, contentType, nil
 }
 
 // songFile looks up a song's path, which is empty if there is no such song. The
@@ -147,17 +142,16 @@ const (
 	maxCoverArtSize = 1024
 )
 
-func (s *Server) handleGetCoverArt(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("id")
-	if id == "" {
-		writeError(w, r, 10, "missing parameter: id")
-		return
+func (s *Server) handleGetCoverArt(w http.ResponseWriter, r *http.Request) error {
+	id, err := requireParam(r, "id")
+	if err != nil {
+		return err
 	}
 
 	coverPath, err := s.coverPath(id)
 	if err != nil || coverPath == "" {
 		http.NotFound(w, r)
-		return
+		return nil
 	}
 
 	servePath := coverPath
@@ -179,7 +173,7 @@ func (s *Server) handleGetCoverArt(w http.ResponseWriter, r *http.Request) {
 	f, modTime, err := openArt(servePath)
 	if err != nil {
 		http.NotFound(w, r)
-		return
+		return nil
 	}
 	defer f.Close()
 
@@ -191,6 +185,7 @@ func (s *Server) handleGetCoverArt(w http.ResponseWriter, r *http.Request) {
 	// The URL stays the same when the art is replaced, so clients must come back.
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	http.ServeContent(w, r, name, modTime, f)
+	return nil
 }
 
 // openArt opens the image at a cover_art path, which may be embedded in an audio file.
