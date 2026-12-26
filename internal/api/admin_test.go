@@ -436,3 +436,33 @@ func TestAdminMissingLyrics(t *testing.T) {
 	set("s2", "synced")
 	check("all done")
 }
+
+func TestAdminCreateCredentialRejectsBadTTL(t *testing.T) {
+	srv := testServer(t, testServerOpts{encryptionKey: testEncryptionKey})
+	for _, ttl := range []string{"-1h", "7 days"} {
+		w := adminPost(t, srv, "/admin/credentials", "alice", map[string]any{"client_name": "phone", "ttl": ttl})
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("ttl %q: status = %d, want 400\nbody: %s", ttl, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestAdminRenewCredentialWithoutExpiry(t *testing.T) {
+	srv := testServer(t, testServerOpts{encryptionKey: testEncryptionKey})
+	srv.cfg.CredentialTTL = 0
+	created := decodeJSON[adminCredential](t, adminPost(t, srv, "/admin/credentials", "alice", map[string]any{"ttl": "1h"}))
+	renewed := decodeJSON[adminCredential](t, adminPost(t, srv, "/admin/credentials/"+created.ID+"/renew", "alice", nil))
+	if renewed.ExpiresAt != "" || renewed.Expired {
+		t.Errorf("renewed = %+v, want no expiry", renewed)
+	}
+}
+
+// Renewing a credential must not shorten its life.
+func TestAdminRenewKeepsNoExpiry(t *testing.T) {
+	srv := testServer(t, testServerOpts{encryptionKey: testEncryptionKey})
+	created := decodeJSON[adminCredential](t, adminPost(t, srv, "/admin/credentials", "alice", map[string]any{"ttl": "0"}))
+	renewed := decodeJSON[adminCredential](t, adminPost(t, srv, "/admin/credentials/"+created.ID+"/renew", "alice", nil))
+	if renewed.ID != created.ID || renewed.ExpiresAt != "" {
+		t.Errorf("renewed = %+v, want no expiry", renewed)
+	}
+}

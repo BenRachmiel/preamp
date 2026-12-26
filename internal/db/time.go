@@ -18,3 +18,12 @@ func WithZone(stored string) string {
 	}
 	return stored + "Z"
 }
+
+// Expiry is the stored expiry time of a credential that lasts for ttl from now, or nil
+// for one that does not expire.
+func Expiry(ttl time.Duration) any {
+	if ttl <= 0 {
+		return nil
+	}
+	return Timestamp(time.Now().Add(ttl))
+}

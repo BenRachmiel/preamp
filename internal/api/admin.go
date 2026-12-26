@@ -102,6 +102,10 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		return &apiError{http.StatusBadRequest, "invalid JSON body"}
 	}
+	ttl, err := auth.ParseTTL(req.TTL, s.cfg.CredentialTTL)
+	if err != nil {
+		return &apiError{http.StatusBadRequest, err.Error()}
+	}
 
 	secret := randomBase62(32)
 
@@ -121,18 +125,7 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 	}
 
 	id := db.NewID()
-	var expiresAt any
-	ttl := s.cfg.CredentialTTL
-	if req.TTL != "" && req.TTL != "0" {
-		if parsed, err := time.ParseDuration(req.TTL); err == nil {
-			ttl = parsed
-		}
-	} else if req.TTL == "0" {
-		ttl = 0
-	}
-	if ttl > 0 {
-		expiresAt = db.Timestamp(time.Now().Add(ttl))
-	}
+	expiresAt := db.Expiry(ttl)
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
@@ -168,7 +161,7 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 	username := adminUsername(r)
 	id := r.PathValue("id")
 
-	newExpiry := db.Timestamp(time.Now().Add(s.cfg.CredentialTTL))
+	newExpiry := db.Expiry(s.cfg.CredentialTTL)
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
@@ -177,7 +170,7 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 
 	var changed int
 	err = sqlitex.ExecuteTransient(conn,
-		`UPDATE credential SET expires_at = ? WHERE id = ? AND username = ?`,
+		`UPDATE credential SET expires_at = IIF(expires_at IS NULL, NULL, ?) WHERE id = ? AND username = ?`,
 		&sqlitex.ExecOptions{Args: []any{newExpiry, id, username}})
 	changed = conn.Changes()
 	put()

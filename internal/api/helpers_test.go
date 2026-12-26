@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 	"zombiezen.com/go/sqlite/sqlitex"
@@ -38,6 +39,8 @@ func testServer(t *testing.T, opts ...testServerOpts) *Server {
 		CoverArtDir:  tmpDir + "/covers",
 		DBPath:       tmpDir + "/test.db",
 		AuthDisabled: true,
+
+		CredentialTTL: 7 * 24 * time.Hour,
 	}
 
 	if len(opts) > 0 {

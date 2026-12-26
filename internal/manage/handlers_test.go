@@ -326,3 +326,32 @@ func TestLoginPage(t *testing.T) {
 		t.Error("login page should contain password field")
 	}
 }
+
+func TestCredentialLifetime(t *testing.T) {
+	srv, _ := testManageServer(t)
+	cookie := login(t, srv)
+	do := func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		srv.mux.ServeHTTP(w, req)
+		return w
+	}
+
+	for _, ttl := range []string{"-1h", "7 days"} {
+		if w := do("POST", "/manage/credentials", url.Values{"ttl": {ttl}}); w.Code != http.StatusBadRequest {
+			t.Errorf("ttl %q: status = %d, want 400", ttl, w.Code)
+		}
+	}
+
+	// One without an expiry is not offered renewal, which would only shorten its life.
+	do("POST", "/manage/credentials", url.Values{"client_name": {"Forever"}, "ttl": {"0"}})
+	if page := do("GET", "/manage/", nil).Body.String(); !strings.Contains(page, "Forever") || strings.Contains(page, "/renew") {
+		t.Errorf("want Forever without a renew button:\n%s", page)
+	}
+	do("POST", "/manage/credentials", url.Values{"client_name": {"Week"}, "ttl": {"168h"}})
+	if page := do("GET", "/manage/", nil).Body.String(); strings.Count(page, "/renew") != 1 {
+		t.Errorf("want one renew button:\n%s", page)
+	}
+}

@@ -197,6 +197,11 @@ func (s *ManageServer) handleMintCredential(w http.ResponseWriter, r *http.Reque
 	sess, _ := s.sessions.Get(r)
 	clientName := r.FormValue("client_name")
 	legacyAuth := r.FormValue("legacy_auth") == "1"
+	ttl, err := auth.ParseTTL(r.FormValue("ttl"), s.cfg.CredentialTTL)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	secret := randomBase62(32)
 
@@ -220,18 +225,7 @@ func (s *ManageServer) handleMintCredential(w http.ResponseWriter, r *http.Reque
 	}
 
 	id := db.NewID()
-	var expiresAt any
-	ttl := s.cfg.CredentialTTL
-	if ttlStr := r.FormValue("ttl"); ttlStr != "" && ttlStr != "0" {
-		if parsed, err := time.ParseDuration(ttlStr); err == nil {
-			ttl = parsed
-		}
-	} else if ttlStr == "0" {
-		ttl = 0
-	}
-	if ttl > 0 {
-		expiresAt = db.Timestamp(time.Now().Add(ttl))
-	}
+	expiresAt := db.Expiry(ttl)
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
@@ -263,7 +257,7 @@ func (s *ManageServer) handleRenewCredential(w http.ResponseWriter, r *http.Requ
 	sess, _ := s.sessions.Get(r)
 	id := r.PathValue("id")
 
-	newExpiry := db.Timestamp(time.Now().Add(s.cfg.CredentialTTL))
+	newExpiry := db.Expiry(s.cfg.CredentialTTL)
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
@@ -272,7 +266,7 @@ func (s *ManageServer) handleRenewCredential(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`UPDATE credential SET expires_at = ? WHERE id = ? AND username = ?`,
+		`UPDATE credential SET expires_at = IIF(expires_at IS NULL, NULL, ?) WHERE id = ? AND username = ?`,
 		&sqlitex.ExecOptions{Args: []any{newExpiry, id, sess.Username}})
 	put()
 	if err != nil {
