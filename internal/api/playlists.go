@@ -102,25 +102,9 @@ func (s *Server) handleGetPlaylist(r *http.Request) (*SubsonicResponse, error) {
 		return nil, &apiError{70, "playlist not found"}
 	}
 
-	pl.Songs = []SongID3{}
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
-		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art,
-		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
-		FROM playlist_song ps
-		JOIN song s ON s.id = ps.song_id
-		JOIN artist a ON a.id = s.artist_id
-		JOIN album al ON al.id = s.album_id
-		WHERE ps.playlist_id = ?
-		ORDER BY ps.position
-	`, &sqlitex.ExecOptions{
-		Args: []any{id},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			pl.Songs = append(pl.Songs, songFromRow(stmt))
-			return nil
-		},
-	})
+	pl.Songs, err = queryAll(conn, songFromRow, songSelect+`
+		JOIN playlist_song ps ON ps.song_id = s.id
+		WHERE ps.playlist_id = ? ORDER BY ps.position`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +166,7 @@ func (s *Server) handleCreatePlaylist(r *http.Request) (*SubsonicResponse, error
 	}
 
 	// Read back the created/updated playlist using the write conn (it can read too).
-	pl := PlaylistWithSongs{Songs: []SongID3{}}
+	var pl PlaylistWithSongs
 	err = sqlitex.ExecuteTransient(conn, `
 		SELECT p.id, p.name, p.comment, p.user_id, p.public, p.created_at, p.updated_at
 		FROM playlist p WHERE p.id = ?
@@ -204,24 +188,9 @@ func (s *Server) handleCreatePlaylist(r *http.Request) (*SubsonicResponse, error
 		return ok(), nil
 	}
 
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
-		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art,
-		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
-		FROM playlist_song ps
-		JOIN song s ON s.id = ps.song_id
-		JOIN artist a ON a.id = s.artist_id
-		JOIN album al ON al.id = s.album_id
-		WHERE ps.playlist_id = ?
-		ORDER BY ps.position
-	`, &sqlitex.ExecOptions{
-		Args: []any{playlistID},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			pl.Songs = append(pl.Songs, songFromRow(stmt))
-			return nil
-		},
-	})
+	pl.Songs, err = queryAll(conn, songFromRow, songSelect+`
+		JOIN playlist_song ps ON ps.song_id = s.id
+		WHERE ps.playlist_id = ? ORDER BY ps.position`, playlistID)
 	if err != nil {
 		// Playlist was already committed — read-back is best-effort.
 		return ok(), nil

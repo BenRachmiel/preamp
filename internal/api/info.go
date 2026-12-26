@@ -114,26 +114,9 @@ func (s *Server) handleGetTopSongs(r *http.Request) (*SubsonicResponse, error) {
 	}
 	defer put()
 
-	songs := []SongID3{}
-	err = sqlitex.ExecuteTransient(conn, `
-		SELECT s.id, s.title, s.track, s.disc, s.year, s.genre,
-		       s.duration, s.size, s.suffix, s.bitrate, s.content_type, s.path,
-		       a.name, a.id, al.name, al.id, al.cover_art,
-		       s.rg_track_gain, s.rg_track_peak, s.rg_album_gain, s.rg_album_peak
-		FROM play_history ph
-		JOIN song s ON s.id = ph.song_id
-		JOIN artist a ON a.id = s.artist_id
-		JOIN album al ON al.id = s.album_id
-		WHERE a.name = ?
-		GROUP BY s.id
-		ORDER BY COUNT(*) DESC LIMIT ?
-	`, &sqlitex.ExecOptions{
-		Args: []any{artistName, count},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			songs = append(songs, songFromRow(stmt))
-			return nil
-		},
-	})
+	songs, err := queryAll(conn, songFromRow, songSelect+`
+		JOIN play_history ph ON ph.song_id = s.id
+		WHERE a.name = ? GROUP BY s.id ORDER BY COUNT(*) DESC LIMIT ?`, artistName, count)
 	if err != nil {
 		return nil, err
 	}
