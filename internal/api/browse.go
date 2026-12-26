@@ -8,6 +8,8 @@ import (
 
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
+
+	"github.com/BenRachmiel/preamp/internal/db"
 )
 
 func (s *Server) handleGetArtists(r *http.Request) (*SubsonicResponse, error) {
@@ -221,7 +223,7 @@ func albumFromRow(stmt *sqlite.Stmt) AlbumID3 {
 		Genre:     stmt.ColumnText(5),
 		SongCount: stmt.ColumnInt(7),
 		Duration:  stmt.ColumnInt(8),
-		Created:   stmt.ColumnText(9),
+		Created:   db.WithZone(stmt.ColumnText(9)),
 	}
 	if stmt.ColumnText(6) != "" {
 		a.CoverArt = "al-" + a.ID

@@ -102,6 +102,10 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		return &apiError{http.StatusBadRequest, "invalid JSON body"}
 	}
+	ttl, err := auth.ParseTTL(req.TTL, s.cfg.CredentialTTL)
+	if err != nil {
+		return &apiError{http.StatusBadRequest, err.Error()}
+	}
 
 	secret := randomBase62(32)
 
@@ -121,18 +125,7 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 	}
 
 	id := db.NewID()
-	var expiresAt any
-	ttl := s.cfg.CredentialTTL
-	if req.TTL != "" && req.TTL != "0" {
-		if parsed, err := time.ParseDuration(req.TTL); err == nil {
-			ttl = parsed
-		}
-	} else if req.TTL == "0" {
-		ttl = 0
-	}
-	if ttl > 0 {
-		expiresAt = db.Timestamp(time.Now().Add(ttl))
-	}
+	expiresAt := db.Expiry(ttl)
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
@@ -156,8 +149,8 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 		Username:   username,
 		ClientName: req.ClientName,
 		LegacyAuth: req.LegacyAuth,
-		CreatedAt:  withZone(db.Timestamp(time.Now())),
-		ExpiresAt:  withZone(expiresAtStr),
+		CreatedAt:  db.WithZone(db.Timestamp(time.Now())),
+		ExpiresAt:  db.WithZone(expiresAtStr),
 		Secret:     secret,
 	}
 	writeJSON(w, http.StatusCreated, cred)
@@ -168,7 +161,7 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 	username := adminUsername(r)
 	id := r.PathValue("id")
 
-	newExpiry := db.Timestamp(time.Now().Add(s.cfg.CredentialTTL))
+	newExpiry := db.Expiry(s.cfg.CredentialTTL)
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
@@ -177,7 +170,7 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 
 	var changed int
 	err = sqlitex.ExecuteTransient(conn,
-		`UPDATE credential SET expires_at = ? WHERE id = ? AND username = ?`,
+		`UPDATE credential SET expires_at = IIF(expires_at IS NULL, NULL, ?) WHERE id = ? AND username = ?`,
 		&sqlitex.ExecOptions{Args: []any{newExpiry, id, username}})
 	changed = conn.Changes()
 	put()
@@ -540,18 +533,10 @@ func scanAdminCredential(stmt *sqlite.Stmt) adminCredential {
 		Username:   stmt.ColumnText(1),
 		ClientName: stmt.ColumnText(2),
 		LegacyAuth: stmt.ColumnInt(3) == 1,
-		CreatedAt:  withZone(stmt.ColumnText(4)),
-		ExpiresAt:  withZone(expiresAt),
+		CreatedAt:  db.WithZone(stmt.ColumnText(4)),
+		ExpiresAt:  db.WithZone(expiresAt),
 		Expired:    expired,
 	}
-}
-
-// withZone marks a stored time as UTC, because browsers read one without a zone as local.
-func withZone(stored string) string {
-	if stored == "" {
-		return ""
-	}
-	return stored + "Z"
 }
 
 func (s *Server) getAdminCredential(id, username string) (*adminCredential, error) {

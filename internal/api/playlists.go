@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 
 	"github.com/BenRachmiel/preamp/internal/db"
@@ -42,8 +41,8 @@ func (s *Server) handleGetPlaylists(r *http.Request) (*SubsonicResponse, error) 
 				Comment:   stmt.ColumnText(2),
 				Owner:     stmt.ColumnText(3),
 				Public:    stmt.ColumnInt(4) != 0,
-				Created:   stmt.ColumnText(5),
-				Changed:   stmt.ColumnText(6),
+				Created:   db.WithZone(stmt.ColumnText(5)),
+				Changed:   db.WithZone(stmt.ColumnText(6)),
 				Duration:  stmt.ColumnInt(7),
 				SongCount: stmt.ColumnInt(8),
 			})
@@ -102,8 +101,8 @@ func loadPlaylist(conn *sqlite.Conn, id, username string) (*PlaylistWithSongs, e
 			pl.Comment = stmt.ColumnText(2)
 			pl.Owner = stmt.ColumnText(3)
 			pl.Public = stmt.ColumnInt(4) != 0
-			pl.Created = stmt.ColumnText(5)
-			pl.Changed = stmt.ColumnText(6)
+			pl.Created = db.WithZone(stmt.ColumnText(5))
+			pl.Changed = db.WithZone(stmt.ColumnText(6))
 			found = true
 			return nil
 		},
@@ -191,7 +190,6 @@ func savePlaylist(conn *sqlite.Conn, username, playlistID, name string, songIDs 
 	defer endFn(&err)
 
 	if playlistID != "" {
-		// Update existing: clear songs, optionally update name.
 		if name != "" {
 			err = sqlitex.ExecuteTransient(conn,
 				`UPDATE playlist SET name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now') WHERE id = ? AND user_id = ?`,
@@ -199,12 +197,6 @@ func savePlaylist(conn *sqlite.Conn, username, playlistID, name string, songIDs 
 			if err != nil {
 				return "", err
 			}
-		}
-		err = sqlitex.ExecuteTransient(conn,
-			`DELETE FROM playlist_song WHERE playlist_id = ?`,
-			&sqlitex.ExecOptions{Args: []any{playlistID}})
-		if err != nil {
-			return "", err
 		}
 	} else {
 		playlistID = db.NewID()
@@ -216,15 +208,32 @@ func savePlaylist(conn *sqlite.Conn, username, playlistID, name string, songIDs 
 		}
 	}
 
+	return playlistID, setPlaylistSongs(conn, playlistID, songIDs)
+}
+
+// setPlaylistSongs replaces a playlist's songs and marks it as changed.
+func setPlaylistSongs(conn *sqlite.Conn, playlistID string, songIDs []string) error {
+	err := sqlitex.ExecuteTransient(conn,
+		`UPDATE playlist SET updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now') WHERE id = ?`,
+		&sqlitex.ExecOptions{Args: []any{playlistID}})
+	if err != nil {
+		return err
+	}
+	err = sqlitex.ExecuteTransient(conn,
+		`DELETE FROM playlist_song WHERE playlist_id = ?`,
+		&sqlitex.ExecOptions{Args: []any{playlistID}})
+	if err != nil {
+		return err
+	}
 	for i, songID := range songIDs {
 		err = sqlitex.ExecuteTransient(conn,
 			`INSERT INTO playlist_song (playlist_id, song_id, position) VALUES (?, ?, ?)`,
 			&sqlitex.ExecOptions{Args: []any{playlistID, songID, i}})
 		if err != nil {
-			return "", err
+			return err
 		}
 	}
-	return playlistID, nil
+	return nil
 }
 
 func (s *Server) handleUpdatePlaylist(r *http.Request) (_ *SubsonicResponse, err error) {
@@ -288,54 +297,28 @@ func (s *Server) handleUpdatePlaylist(r *http.Request) (_ *SubsonicResponse, err
 		}
 	}
 
-	// Remove songs by index (must process before adds, highest index first).
-	removeIndices := r.Form["songIndexToRemove"]
-	if len(removeIndices) > 0 {
-		indices := make([]int, 0, len(removeIndices))
-		for _, s := range removeIndices {
-			if idx, err := strconv.Atoi(s); err == nil {
-				indices = append(indices, idx)
-			}
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(indices)))
-		for _, idx := range indices {
-			err = sqlitex.ExecuteTransient(conn,
-				`DELETE FROM playlist_song WHERE playlist_id = ? AND position = ?`,
-				&sqlitex.ExecOptions{Args: []any{playlistID, idx}})
-			if err != nil {
-				return nil, err
-			}
-		}
-		// Resequence positions.
-		if err := resequencePlaylist(conn, playlistID); err != nil {
-			return nil, err
-		}
-	}
-
-	// Add songs.
-	addIDs := r.Form["songIdToAdd"]
-	if len(addIDs) > 0 {
-		// Find current max position.
-		maxPos := -1
-		err = sqlitex.ExecuteTransient(conn,
-			`SELECT COALESCE(MAX(position), -1) FROM playlist_song WHERE playlist_id = ?`,
-			&sqlitex.ExecOptions{
-				Args: []any{playlistID},
-				ResultFunc: func(stmt *sqlite.Stmt) error {
-					maxPos = stmt.ColumnInt(0)
-					return nil
-				},
-			})
+	remove, add := r.Form["songIndexToRemove"], r.Form["songIdToAdd"]
+	if len(remove)+len(add) > 0 {
+		songIDs, err := playlistSongIDs(conn, playlistID)
 		if err != nil {
 			return nil, err
 		}
-		for i, songID := range addIDs {
-			err = sqlitex.ExecuteTransient(conn,
-				`INSERT INTO playlist_song (playlist_id, song_id, position) VALUES (?, ?, ?)`,
-				&sqlitex.ExecOptions{Args: []any{playlistID, songID, maxPos + 1 + i}})
-			if err != nil {
-				return nil, err
+		// An index counts the songs as listed. Positions can have gaps, where a song
+		// was deleted from the library.
+		drop := make(map[int]bool, len(remove))
+		for _, index := range remove {
+			if i, err := strconv.Atoi(index); err == nil {
+				drop[i] = true
 			}
+		}
+		kept := []string{}
+		for i, id := range songIDs {
+			if !drop[i] {
+				kept = append(kept, id)
+			}
+		}
+		if err := setPlaylistSongs(conn, playlistID, append(kept, add...)); err != nil {
+			return nil, err
 		}
 	}
 
@@ -403,40 +386,8 @@ func requireOwnPlaylist(conn *sqlite.Conn, playlistID, username string) error {
 	return nil
 }
 
-// resequencePlaylist renumbers positions to be contiguous starting from 0.
-func resequencePlaylist(conn *sqlite.Conn, playlistID string) error {
-	type entry struct {
-		songID  string
-		oldPos  int
-	}
-	var entries []entry
-	err := sqlitex.ExecuteTransient(conn,
-		`SELECT song_id, position FROM playlist_song WHERE playlist_id = ? ORDER BY position`,
-		&sqlitex.ExecOptions{
-			Args: []any{playlistID},
-			ResultFunc: func(stmt *sqlite.Stmt) error {
-				entries = append(entries, entry{stmt.ColumnText(0), stmt.ColumnInt(1)})
-				return nil
-			},
-		})
-	if err != nil {
-		return err
-	}
-
-	// Delete all and re-insert with new positions.
-	err = sqlitex.ExecuteTransient(conn,
-		`DELETE FROM playlist_song WHERE playlist_id = ?`,
-		&sqlitex.ExecOptions{Args: []any{playlistID}})
-	if err != nil {
-		return err
-	}
-	for i, e := range entries {
-		err = sqlitex.ExecuteTransient(conn,
-			`INSERT INTO playlist_song (playlist_id, song_id, position) VALUES (?, ?, ?)`,
-			&sqlitex.ExecOptions{Args: []any{playlistID, e.songID, i}})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+// playlistSongIDs returns the songs of a playlist in order.
+func playlistSongIDs(conn *sqlite.Conn, playlistID string) ([]string, error) {
+	return queryAll(conn, func(stmt *sqlite.Stmt) string { return stmt.ColumnText(0) },
+		`SELECT song_id FROM playlist_song WHERE playlist_id = ? ORDER BY position`, playlistID)
 }

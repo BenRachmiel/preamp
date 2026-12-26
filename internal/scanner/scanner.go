@@ -110,20 +110,15 @@ func (s *Scanner) Run() error {
 //	walker → parse workers (concurrent I/O) → DB writer (serialized batches)
 //
 // This hides NFS latency behind parallel file reads while keeping SQLite
-// writes serialized on the single write connection.
+// writes serialized on the single write connection. That is held for one batch at
+// a time: stars, plays and playlists wait for it.
 func (s *Scanner) scan() error {
 	s.count.Store(0)
 
 	s.log.Info("starting scan", "dir", s.musicDir, "workers", scanWorkers)
 
-	conn, put, err := s.db.WriteConn()
-	if err != nil {
-		return fmt.Errorf("getting write conn: %w", err)
-	}
-	defer put()
-
 	// Existing DB state, for the incremental skip and for recognising moved files.
-	knownFiles, err := loadSongs(conn)
+	knownFiles, err := s.loadSongs()
 	if err != nil {
 		return fmt.Errorf("loading known files: %w", err)
 	}
@@ -200,7 +195,7 @@ func (s *Scanner) scan() error {
 			}
 			batch = append(batch, info)
 			if len(batch) >= batchSize {
-				if err := s.insertBatch(conn, batch, knownFiles, changes); err != nil {
+				if err := s.insertBatch(batch, knownFiles, changes); err != nil {
 					writerErr = fmt.Errorf("inserting batch: %w", err)
 					// Drain remaining results so workers don't block.
 					for range results {
@@ -212,7 +207,7 @@ func (s *Scanner) scan() error {
 		}
 		// Flush remaining.
 		if len(batch) > 0 {
-			if err := s.insertBatch(conn, batch, knownFiles, changes); err != nil {
+			if err := s.insertBatch(batch, knownFiles, changes); err != nil {
 				writerErr = fmt.Errorf("inserting batch: %w", err)
 			}
 		}
@@ -316,7 +311,7 @@ func (s *Scanner) scan() error {
 		knownFiles[path] = row
 	}
 	for chunk := range slices.Chunk(added, batchSize) {
-		if err := s.insertBatch(conn, chunk, knownFiles, changes); err != nil {
+		if err := s.insertBatch(chunk, knownFiles, changes); err != nil {
 			return fmt.Errorf("inserting new tracks: %w", err)
 		}
 	}
@@ -336,16 +331,23 @@ func (s *Scanner) scan() error {
 		}
 	}
 	if len(deleted) > 0 {
-		if err := s.deleteSongs(conn, deleted); err != nil {
+		if err := s.deleteSongs(deleted); err != nil {
 			return fmt.Errorf("deleting removed songs: %w", err)
 		}
 		s.log.Info("removed deleted tracks", "count", len(deleted))
 	}
 
 	// Assign art to albums and clear stale cover_art paths.
-	if err := s.resolveAlbumArt(conn, folderArt, reread); err != nil {
+	if err := s.resolveAlbumArt(folderArt, reread); err != nil {
 		s.log.Warn("album art resolution", "err", err)
 	}
+
+	// What is left only reads and writes the database.
+	conn, put, err := s.db.WriteConn()
+	if err != nil {
+		return err
+	}
+	defer put()
 
 	// Update album aggregates.
 	if err := s.updateAlbumStats(conn); err != nil {
@@ -400,7 +402,7 @@ type trackInfo struct {
 	rg          replayGain
 	lyrics      string // empty when the format is not read for lyrics
 	duration    int    // seconds
-	bitrate     int // kbps
+	bitrate     int    // kbps
 	fingerprint string
 }
 
@@ -499,7 +501,13 @@ func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo,
 
 // insertBatch writes tracks. known maps a track's path to the row it had
 // before, whose album and artist changes are recorded in changes.
-func (s *Scanner) insertBatch(conn *sqlite.Conn, tracks []trackInfo, known map[string]songRow, changes remap) (err error) {
+func (s *Scanner) insertBatch(tracks []trackInfo, known map[string]songRow, changes remap) (err error) {
+	conn, put, err := s.db.WriteConn()
+	if err != nil {
+		return err
+	}
+	defer put()
+
 	endFn, err := sqlitex.ImmediateTransaction(conn)
 	if err != nil {
 		return err
@@ -646,7 +654,13 @@ func (s *Scanner) updateAlbumStats(conn *sqlite.Conn) error {
 
 // deleteSongs removes songs (and related play_history, star, playlist_song rows)
 // for paths that no longer exist on disk. Batches in chunks of 500.
-func (s *Scanner) deleteSongs(conn *sqlite.Conn, paths []string) error {
+func (s *Scanner) deleteSongs(paths []string) error {
+	conn, put, err := s.db.WriteConn()
+	if err != nil {
+		return err
+	}
+	defer put()
+
 	const chunkSize = 500
 	for i := 0; i < len(paths); i += chunkSize {
 		end := i + chunkSize
@@ -695,6 +709,8 @@ func (s *Scanner) deleteSongs(conn *sqlite.Conn, paths []string) error {
 			for _, q := range []string{
 				`DELETE FROM play_history WHERE song_id IN (` + idPlaceholders + `)`,
 				`DELETE FROM star WHERE item_id IN (` + idPlaceholders + `) AND item_type = 'song'`,
+				`UPDATE playlist SET updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now')
+				 WHERE id IN (SELECT playlist_id FROM playlist_song WHERE song_id IN (` + idPlaceholders + `))`,
 				`DELETE FROM playlist_song WHERE song_id IN (` + idPlaceholders + `)`,
 			} {
 				if err = sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: idArgs}); err != nil {

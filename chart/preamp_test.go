@@ -6,7 +6,13 @@ import (
 	"testing"
 )
 
+// render returns the network policies.
 func render(t *testing.T, set ...string) string {
+	t.Helper()
+	return renderFile(t, "networkpolicy.yaml", set...)
+}
+
+func renderFile(t *testing.T, template string, set ...string) string {
 	t.Helper()
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm not installed")
@@ -19,13 +25,13 @@ func render(t *testing.T, set ...string) string {
 	if err != nil {
 		t.Fatalf("helm template: %v: %s", err, out)
 	}
-	var policies strings.Builder
+	var docs strings.Builder
 	for _, doc := range strings.Split(string(out), "# Source: ") {
-		if strings.HasPrefix(doc, "preamp/templates/networkpolicy.yaml") {
-			policies.WriteString(doc)
+		if strings.HasPrefix(doc, "preamp/templates/"+template) {
+			docs.WriteString(doc)
 		}
 	}
-	return policies.String()
+	return docs.String()
 }
 
 func assertContains(t *testing.T, got string, want bool, substrings ...string) {
@@ -65,4 +71,10 @@ func TestNetworkPolicyDisabled(t *testing.T) {
 	if got := render(t, "networkPolicy.enabled=false"); got != "" {
 		t.Errorf("rendered a policy:\n%s", got)
 	}
+}
+
+func TestDevCredentialsKeepAuthentication(t *testing.T) {
+	got := renderFile(t, "deployment.yaml", "devCredentials.username=me", "devCredentials.password=pw")
+	assertContains(t, got, true, "PREAMP_DEV_USERNAME", "PREAMP_DEV_PASSWORD", "PREAMP_ENCRYPTION_KEY")
+	assertContains(t, got, false, "PREAMP_NO_AUTH")
 }
