@@ -68,9 +68,15 @@ type songRow struct {
 }
 
 // loadSongs returns every indexed song by path.
-func loadSongs(conn *sqlite.Conn) (map[string]songRow, error) {
+func (s *Scanner) loadSongs() (map[string]songRow, error) {
+	conn, put, err := s.db.ReadConn()
+	if err != nil {
+		return nil, err
+	}
+	defer put()
+
 	songs := make(map[string]songRow)
-	err := sqlitex.ExecuteTransient(conn, `
+	err = sqlitex.ExecuteTransient(conn, `
 		SELECT s.id, s.path, s.album_id, s.artist_id, s.suffix, s.title, s.fingerprint,
 		       s.file_mtime, s.size, s.duration, s.track, s.disc, al.artist_id
 		FROM song s JOIN album al ON al.id = s.album_id`, &sqlitex.ExecOptions{

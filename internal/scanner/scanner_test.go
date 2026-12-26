@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
@@ -656,5 +657,35 @@ func TestScanMarksPlaylistsOfDeletedSongsChanged(t *testing.T) {
 	}
 	if got := query(t, database, "SELECT group_concat(id) FROM playlist WHERE updated_at > '2021'"); got != "lost" {
 		t.Errorf("changed playlists = %q, want lost", got)
+	}
+}
+
+// Stars, plays and playlists are written over the same connection, by people who are waiting.
+func TestScanLetsOthersWrite(t *testing.T) {
+	_, sc, database := scanTwo(t)
+	visited := false
+	sc.onVisit = func(string) {
+		if visited {
+			return
+		}
+		visited = true
+		wrote := make(chan struct{})
+		go func() {
+			defer close(wrote)
+			if _, put, err := database.WriteConn(); err == nil {
+				put()
+			}
+		}()
+		select {
+		case <-wrote:
+		case <-time.After(2 * time.Second):
+			t.Error("a write had to wait for the scan")
+		}
+	}
+	if err := sc.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if !visited {
+		t.Error("nothing was scanned")
 	}
 }

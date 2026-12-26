@@ -69,33 +69,14 @@ func (s *Scanner) hasEmbeddedArt(path string) bool {
 
 // resolveAlbumArt points each album at its folder art, or failing that at a track
 // with art embedded. reread holds the tracks whose tags may have changed.
-func (s *Scanner) resolveAlbumArt(conn *sqlite.Conn, folderArt map[string]string, reread map[string]bool) error {
-	type albumInfo struct {
-		id       string
-		coverArt string // existing cover_art value (may be empty)
-		song     string // path of a sample song
-	}
-	var albums []albumInfo
-
-	err := sqlitex.ExecuteTransient(conn, `
-		SELECT a.id, COALESCE(a.cover_art, ''), MIN(s.path) FROM album a
-		JOIN song s ON s.album_id = a.id
-		GROUP BY a.id
-	`, &sqlitex.ExecOptions{
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			albums = append(albums, albumInfo{
-				id:       stmt.ColumnText(0),
-				coverArt: stmt.ColumnText(1),
-				song:     stmt.ColumnText(2),
-			})
-			return nil
-		},
-	})
+func (s *Scanner) resolveAlbumArt(folderArt map[string]string, reread map[string]bool) error {
+	albums, err := s.albumArt()
 	if err != nil {
 		return err
 	}
 
-	changed := 0
+	// Looking at the files comes first, without the write connection.
+	changed := make(map[string]string) // album id → art
 	for _, album := range albums {
 		art := folderArt[filepath.Dir(album.song)]
 		if art == "" && album.coverArt != "" && !reread[album.coverArt] {
@@ -107,19 +88,52 @@ func (s *Scanner) resolveAlbumArt(conn *sqlite.Conn, folderArt map[string]string
 		if art == "" && s.hasEmbeddedArt(album.song) {
 			art = album.song
 		}
-		if art == album.coverArt {
-			continue
+		if art != album.coverArt {
+			changed[album.id] = art
 		}
-		if err := setCoverArt(conn, "album", album.id, art); err != nil {
-			return err
-		}
-		changed++
+	}
+	if len(changed) == 0 {
+		return nil
 	}
 
-	if changed > 0 {
-		s.log.Info("album art resolved", "changed", changed)
+	conn, put, err := s.db.WriteConn()
+	if err != nil {
+		return err
 	}
+	defer put()
+	for id, art := range changed {
+		if err := setCoverArt(conn, "album", id, art); err != nil {
+			return err
+		}
+	}
+	s.log.Info("album art resolved", "changed", len(changed))
 	return nil
+}
+
+type albumArt struct {
+	id       string
+	coverArt string // existing cover_art value (may be empty)
+	song     string // path of a sample song
+}
+
+func (s *Scanner) albumArt() (albums []albumArt, err error) {
+	conn, put, err := s.db.ReadConn()
+	if err != nil {
+		return nil, err
+	}
+	defer put()
+
+	err = sqlitex.ExecuteTransient(conn, `
+		SELECT a.id, COALESCE(a.cover_art, ''), MIN(s.path) FROM album a
+		JOIN song s ON s.album_id = a.id
+		GROUP BY a.id
+	`, &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			albums = append(albums, albumArt{stmt.ColumnText(0), stmt.ColumnText(1), stmt.ColumnText(2)})
+			return nil
+		},
+	})
+	return albums, err
 }
 
 // artistArtNames lists the names of an artist's picture, in any directory between
