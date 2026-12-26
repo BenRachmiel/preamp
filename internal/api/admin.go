@@ -156,8 +156,8 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 		Username:   username,
 		ClientName: req.ClientName,
 		LegacyAuth: req.LegacyAuth,
-		CreatedAt:  withZone(db.Timestamp(time.Now())),
-		ExpiresAt:  withZone(expiresAtStr),
+		CreatedAt:  db.WithZone(db.Timestamp(time.Now())),
+		ExpiresAt:  db.WithZone(expiresAtStr),
 		Secret:     secret,
 	}
 	writeJSON(w, http.StatusCreated, cred)
@@ -540,18 +540,10 @@ func scanAdminCredential(stmt *sqlite.Stmt) adminCredential {
 		Username:   stmt.ColumnText(1),
 		ClientName: stmt.ColumnText(2),
 		LegacyAuth: stmt.ColumnInt(3) == 1,
-		CreatedAt:  withZone(stmt.ColumnText(4)),
-		ExpiresAt:  withZone(expiresAt),
+		CreatedAt:  db.WithZone(stmt.ColumnText(4)),
+		ExpiresAt:  db.WithZone(expiresAt),
 		Expired:    expired,
 	}
-}
-
-// withZone marks a stored time as UTC, because browsers read one without a zone as local.
-func withZone(stored string) string {
-	if stored == "" {
-		return ""
-	}
-	return stored + "Z"
 }
 
 func (s *Server) getAdminCredential(id, username string) (*adminCredential, error) {

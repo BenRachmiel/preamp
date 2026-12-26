@@ -6,6 +6,8 @@ import (
 
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
+
+	"github.com/BenRachmiel/preamp/internal/db"
 )
 
 func annotateSongs(conn *sqlite.Conn, username string, songs []SongID3) {
@@ -47,7 +49,7 @@ func annotate[T any](conn *sqlite.Conn, username, itemType string, items []T, fi
 		&sqlitex.ExecOptions{
 			Args: []any{string(idList), username, itemType},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
-				found[stmt.ColumnText(0)] = Annotations{Starred: stmt.ColumnText(1), UserRating: stmt.ColumnInt(2)}
+				found[stmt.ColumnText(0)] = Annotations{Starred: db.WithZone(stmt.ColumnText(1)), UserRating: stmt.ColumnInt(2)}
 				return nil
 			},
 		}); err != nil {

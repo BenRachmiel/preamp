@@ -2,12 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCreatePlaylist(t *testing.T) {
@@ -356,5 +358,31 @@ func TestPlaylistChangedFollowsItsSongs(t *testing.T) {
 		if changed := pl["changed"].(string); strings.HasPrefix(changed, "2020") {
 			t.Errorf("%s: changed = %s", request, changed)
 		}
+	}
+}
+
+// Without a zone, clients read a time as their local one.
+func TestTimesCarryTheirZone(t *testing.T) {
+	srv := testServer(t)
+	seedData(t, srv)
+	id := newPlaylist(t, srv, "s1")
+	getJSON(t, srv, "/rest/star?u=testuser&id=s1")
+
+	pl := getJSON(t, srv, "/rest/getPlaylist?u=testuser&id="+id)["playlist"].(map[string]any)
+	listed := getJSON(t, srv, "/rest/getPlaylists?u=testuser")["playlists"].(map[string]any)["playlist"].([]any)[0].(map[string]any)
+	album := getJSON(t, srv, "/rest/getAlbum?u=testuser&id=alb1")["album"].(map[string]any)
+	song := pl["entry"].([]any)[0].(map[string]any)
+	for name, got := range map[string]any{
+		"playlist created": pl["created"], "playlist changed": pl["changed"],
+		"listed created": listed["created"], "listed changed": listed["changed"],
+		"album created": album["created"], "song starred": song["starred"],
+	} {
+		at, err := time.Parse(time.RFC3339, fmt.Sprint(got))
+		if err != nil || time.Since(at).Abs() > time.Minute {
+			t.Errorf("%s = %v, want the present time with its zone", name, got)
+		}
+	}
+	if starred, ok := album["starred"]; ok {
+		t.Errorf("starred = %v on an album without a star", starred)
 	}
 }

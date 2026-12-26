@@ -10,3 +10,11 @@ const TimeLayout = "2006-01-02T15:04:05"
 func Timestamp(t time.Time) string {
 	return t.UTC().Format(TimeLayout)
 }
+
+// WithZone marks a stored time as UTC, because clients read one without a zone as local.
+func WithZone(stored string) string {
+	if stored == "" {
+		return ""
+	}
+	return stored + "Z"
+}

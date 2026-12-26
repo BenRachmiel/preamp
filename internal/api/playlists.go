@@ -41,8 +41,8 @@ func (s *Server) handleGetPlaylists(r *http.Request) (*SubsonicResponse, error) 
 				Comment:   stmt.ColumnText(2),
 				Owner:     stmt.ColumnText(3),
 				Public:    stmt.ColumnInt(4) != 0,
-				Created:   stmt.ColumnText(5),
-				Changed:   stmt.ColumnText(6),
+				Created:   db.WithZone(stmt.ColumnText(5)),
+				Changed:   db.WithZone(stmt.ColumnText(6)),
 				Duration:  stmt.ColumnInt(7),
 				SongCount: stmt.ColumnInt(8),
 			})
@@ -101,8 +101,8 @@ func loadPlaylist(conn *sqlite.Conn, id, username string) (*PlaylistWithSongs, e
 			pl.Comment = stmt.ColumnText(2)
 			pl.Owner = stmt.ColumnText(3)
 			pl.Public = stmt.ColumnInt(4) != 0
-			pl.Created = stmt.ColumnText(5)
-			pl.Changed = stmt.ColumnText(6)
+			pl.Created = db.WithZone(stmt.ColumnText(5))
+			pl.Changed = db.WithZone(stmt.ColumnText(6))
 			found = true
 			return nil
 		},
