@@ -631,3 +631,30 @@ func TestRereadCorrectsTagsAndKeepsIDs(t *testing.T) {
 		t.Errorf("id %q -> %q, title = %q", before, after, title)
 	}
 }
+
+// Clients fetch a playlist again only when it says it has changed.
+func TestScanMarksPlaylistsOfDeletedSongsChanged(t *testing.T) {
+	root, sc, database := scanTwo(t)
+	conn, put, err := database.WriteConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = sqlitex.ExecuteScript(conn, `
+		INSERT INTO playlist (id, user_id, name, updated_at) VALUES
+			('lost', 'u', 'Lost', '2020-01-01T00:00:00'), ('keep', 'u', 'Keep', '2020-01-01T00:00:00');
+		INSERT INTO playlist_song SELECT 'lost', id, 0 FROM song WHERE path LIKE '%/b.mp3';
+		INSERT INTO playlist_song SELECT 'keep', id, 0 FROM song WHERE path LIKE '%/a.mp3';`, nil)
+	put()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "Lost")); err != nil {
+		t.Fatal(err)
+	}
+	if err := sc.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := query(t, database, "SELECT group_concat(id) FROM playlist WHERE updated_at > '2021'"); got != "lost" {
+		t.Errorf("changed playlists = %q, want lost", got)
+	}
+}

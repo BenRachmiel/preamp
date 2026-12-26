@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -295,4 +296,65 @@ func TestGetPlaylistOfAnotherUser(t *testing.T) {
 
 	getJSON(t, srv, "/rest/updatePlaylist?u=alice&playlistId="+id+"&public=false")
 	expect("bob", "failed")
+}
+
+// newPlaylist creates a playlist of testuser's and returns its ID.
+func newPlaylist(t *testing.T, srv *Server, songs ...string) string {
+	t.Helper()
+	resp := getJSON(t, srv, "/rest/createPlaylist?u=testuser&name=P&"+url.Values{"songId": songs}.Encode())
+	return resp["playlist"].(map[string]any)["id"].(string)
+}
+
+func listedSongIDs(t *testing.T, srv *Server, id string) []string {
+	t.Helper()
+	pl := getJSON(t, srv, "/rest/getPlaylist?u=testuser&id="+id)["playlist"].(map[string]any)
+	ids := []string{}
+	for _, song := range pl["entry"].([]any) {
+		ids = append(ids, song.(map[string]any)["id"].(string))
+	}
+	return ids
+}
+
+// A song deleted from disk leaves a gap in the positions, but clients count what they are shown.
+func TestUpdatePlaylistRemovesByIndexShown(t *testing.T) {
+	for query, want := range map[string][]string{
+		"songIndexToRemove=0":                               {"s3", "s1"},
+		"songIndexToRemove=1":                               {"s2", "s1"},
+		"songIndexToRemove=0&songIndexToRemove=2":           {"s3"},
+		"songIndexToRemove=1&songIndexToRemove=1":           {"s2", "s1"},
+		"songIndexToRemove=9&songIndexToRemove=-1":          {"s2", "s3", "s1"},
+		"songIndexToRemove=0&songIdToAdd=s2&songIdToAdd=s3": {"s3", "s1", "s2", "s3"},
+	} {
+		srv := testServer(t)
+		seedData(t, srv)
+		id := newPlaylist(t, srv, "s1", "s2", "s3", "s1")
+		exec(t, srv, "DELETE FROM playlist_song WHERE position = 0")
+
+		if resp := getJSON(t, srv, "/rest/updatePlaylist?u=testuser&playlistId="+id+"&"+query); resp["status"] != "ok" {
+			t.Fatalf("%s: %v", query, resp)
+		}
+		if got := listedSongIDs(t, srv, id); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: songs = %v, want %v", query, got, want)
+		}
+	}
+}
+
+// Clients compare the time of the last change to decide whether to fetch a playlist again.
+func TestPlaylistChangedFollowsItsSongs(t *testing.T) {
+	for _, request := range []string{
+		"updatePlaylist?songIdToAdd=s2&playlistId=",
+		"updatePlaylist?songIndexToRemove=0&playlistId=",
+		"createPlaylist?songId=s3&playlistId=",
+	} {
+		srv := testServer(t)
+		seedData(t, srv)
+		id := newPlaylist(t, srv, "s1")
+		exec(t, srv, "UPDATE playlist SET updated_at = '2020-01-01T00:00:00'")
+
+		getJSON(t, srv, "/rest/"+request+id+"&u=testuser")
+		pl := getJSON(t, srv, "/rest/getPlaylist?u=testuser&id="+id)["playlist"].(map[string]any)
+		if changed := pl["changed"].(string); strings.HasPrefix(changed, "2020") {
+			t.Errorf("%s: changed = %s", request, changed)
+		}
+	}
 }

@@ -695,6 +695,8 @@ func (s *Scanner) deleteSongs(conn *sqlite.Conn, paths []string) error {
 			for _, q := range []string{
 				`DELETE FROM play_history WHERE song_id IN (` + idPlaceholders + `)`,
 				`DELETE FROM star WHERE item_id IN (` + idPlaceholders + `) AND item_type = 'song'`,
+				`UPDATE playlist SET updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now')
+				 WHERE id IN (SELECT playlist_id FROM playlist_song WHERE song_id IN (` + idPlaceholders + `))`,
 				`DELETE FROM playlist_song WHERE song_id IN (` + idPlaceholders + `)`,
 			} {
 				if err = sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: idArgs}); err != nil {
