@@ -229,6 +229,7 @@ func (s *Server) adminRoutes() {
 	user("GET /admin/stats", s.handleAdminStats)
 	user("GET /admin/listening", s.handleListening)
 	user("GET /admin/history", s.handleHistory)
+	user("GET /admin/playcounts", s.handlePlayCounts)
 	user("GET /admin/issues", s.handleAdminIssues)
 	user("GET /admin/scan", s.handleAdminGetScanStatus)
 

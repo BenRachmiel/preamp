@@ -156,6 +156,7 @@ type SongID3 struct {
 	Path        string `xml:"path,attr,omitempty" json:"path,omitempty"`
 	CoverArt    string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
 	Type        string `xml:"type,attr,omitempty" json:"type,omitempty"`
+	Created     string `xml:"created,attr,omitempty" json:"created,omitempty"` // when it was first indexed
 	Annotations
 	// OpenSubsonic: always present on a song, possibly empty.
 	ReplayGain *ReplayGain `xml:"replayGain" json:"replayGain"`
