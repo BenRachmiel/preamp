@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -28,6 +29,9 @@ type Config struct {
 	ListenBrainzToken string // PREAMP_LISTENBRAINZ_TOKEN: user token; empty disables forwarding
 	ListenBrainzURL   string // PREAMP_LISTENBRAINZ_URL (default https://api.listenbrainz.org)
 	ListenBrainzUser  string // PREAMP_LISTENBRAINZ_USER: only forward this Subsonic user's plays; empty = all
+
+	// PREAMP_RENAME_USERS ("old=new,old=new"): users whose data moves at startup.
+	RenameUsers []UserRename
 
 	// Management UI auth — exactly one of OIDCIssuer or AdminSecretFile may be set.
 	OIDCIssuer       string // PREAMP_OIDC_ISSUER
@@ -93,6 +97,10 @@ func Load() (*Config, error) {
 	c.ListenBrainzURL = envOr("PREAMP_LISTENBRAINZ_URL", "https://api.listenbrainz.org")
 	c.ListenBrainzUser = envOr("PREAMP_LISTENBRAINZ_USER", "")
 
+	if c.RenameUsers, err = parseRenames(os.Getenv("PREAMP_RENAME_USERS")); err != nil {
+		return nil, fmt.Errorf("invalid PREAMP_RENAME_USERS: %w", err)
+	}
+
 	// Management UI config.
 	c.OIDCIssuer = envOr("PREAMP_OIDC_ISSUER", "")
 	c.OIDCClientID = envOr("PREAMP_OIDC_CLIENT_ID", "")
@@ -113,6 +121,33 @@ func Load() (*Config, error) {
 	}
 
 	return c, nil
+}
+
+// UserRename moves one username's data to another.
+type UserRename struct{ From, To string }
+
+// parseRenames rejects a name that is both a source and a target, where the
+// result would depend on the order.
+func parseRenames(spec string) ([]UserRename, error) {
+	var renames []UserRename
+	if spec == "" {
+		return nil, nil
+	}
+	sources := map[string]bool{}
+	for _, pair := range strings.Split(spec, ",") {
+		from, to, _ := strings.Cut(strings.TrimSpace(pair), "=")
+		if from == "" || to == "" || from == to {
+			return nil, fmt.Errorf("%q is not old=new", pair)
+		}
+		sources[from] = true
+		renames = append(renames, UserRename{from, to})
+	}
+	for _, r := range renames {
+		if sources[r.To] {
+			return nil, fmt.Errorf("%q is both renamed and renamed to", r.To)
+		}
+	}
+	return renames, nil
 }
 
 func envOr(key, fallback string) string {

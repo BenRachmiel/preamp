@@ -445,6 +445,7 @@ func (s *Server) collectorAuth(next http.Handler) http.Handler {
 type playHistoryEntry struct {
 	Rowid    int64  `json:"rowid"`
 	PlayedAt string `json:"playedAt"`
+	User     string `json:"user"`
 	SongID   string `json:"songId"`
 	Title    string `json:"title"`
 	Duration int    `json:"duration"`
@@ -479,7 +480,7 @@ func (s *Server) handlePlayHistory(w http.ResponseWriter, r *http.Request) error
 	err = sqlitex.ExecuteTransient(conn,
 		`SELECT ph.rowid, ph.played_at,
 		        s.id, s.title, s.duration, s.track, s.disc, s.year, s.genre, s.bitrate,
-		        al.id, al.name, a.id, a.name
+		        al.id, al.name, a.id, a.name, ph.user_id
 		 FROM play_history ph
 		 JOIN song s ON s.id = ph.song_id
 		 JOIN album al ON al.id = s.album_id
@@ -505,6 +506,7 @@ func (s *Server) handlePlayHistory(w http.ResponseWriter, r *http.Request) error
 					Album:    stmt.ColumnText(11),
 					ArtistID: stmt.ColumnText(12),
 					Artist:   stmt.ColumnText(13),
+					User:     stmt.ColumnText(14),
 				})
 				return nil
 			},

@@ -74,8 +74,7 @@ type listeningResponse struct {
 	Genres     []genreCount    `json:"genres"`
 }
 
-// handleListening aggregates play_history for the stats page. Plays from every
-// user are included. Days and hours follow the caller's wall clock: zone is an
+// handleListening aggregates the caller's own plays for the stats page. Days and hours follow the caller's wall clock: zone is an
 // IANA name such as Europe/Amsterdam, which follows daylight saving; without it,
 // tz is a fixed offset in minutes east of UTC.
 func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) error {
@@ -109,8 +108,9 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer put()
 
+	user := adminUsername(r)
 	today := dateOf(time.Now().In(loc))
-	start, bucket, ok, err := listeningStart(conn, rng, today, loc)
+	start, bucket, ok, err := listeningStart(conn, user, rng, today, loc)
 	if err != nil {
 		return err
 	}
@@ -133,10 +133,10 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) error {
 			ResultFunc: func(stmt *sqlite.Stmt) error { row(stmt); return nil },
 		})
 	}
-	const from = `FROM play_history ph JOIN song s ON s.id = ph.song_id WHERE ph.played_at >= ?`
+	const from = `FROM play_history ph JOIN song s ON s.id = ph.song_id WHERE ph.user_id = ? AND ph.played_at >= ?`
 
 	q(`SELECT COUNT(*), COALESCE(SUM(s.duration), 0), COUNT(DISTINCT s.artist_id), COUNT(DISTINCT s.album_id), COUNT(DISTINCT s.id) `+from,
-		[]any{since}, func(st *sqlite.Stmt) {
+		[]any{user, since}, func(st *sqlite.Stmt) {
 			resp.Totals = listeningTotals{st.ColumnInt(0), st.ColumnInt(1), st.ColumnInt(2), st.ColumnInt(3), st.ColumnInt(4)}
 		})
 
@@ -148,7 +148,7 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) error {
 	// Bucketed here rather than in SQL: each play needs its own UTC offset.
 	var parseErr error
 	q(`SELECT ph.played_at, s.duration `+from+` AND datetime(ph.played_at) IS NOT NULL`,
-		[]any{since}, func(st *sqlite.Stmt) {
+		[]any{user, since}, func(st *sqlite.Stmt) {
 			at, err := time.Parse(playedAtLayout, st.ColumnText(0))
 			if err != nil {
 				parseErr = err
@@ -162,30 +162,30 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) error {
 
 	q(`SELECT a.id, a.name, COUNT(*) plays, COALESCE(SUM(s.duration), 0) secs,
 	          (SELECT s2.album_id FROM play_history ph2 JOIN song s2 ON s2.id = ph2.song_id
-	           WHERE s2.artist_id = a.id AND ph2.played_at >= ?
+	           WHERE s2.artist_id = a.id AND ph2.user_id = ? AND ph2.played_at >= ?
 	           GROUP BY s2.album_id ORDER BY COUNT(*) DESC, s2.album_id LIMIT 1) top_album
 	   FROM play_history ph JOIN song s ON s.id = ph.song_id JOIN artist a ON a.id = s.artist_id
-	   WHERE ph.played_at >= ? GROUP BY a.id ORDER BY plays DESC, secs DESC, a.name LIMIT ?`,
-		[]any{since, since, topN}, func(st *sqlite.Stmt) {
+	   WHERE ph.user_id = ? AND ph.played_at >= ? GROUP BY a.id ORDER BY plays DESC, secs DESC, a.name LIMIT ?`,
+		[]any{user, since, user, since, topN}, func(st *sqlite.Stmt) {
 			resp.TopArtists = append(resp.TopArtists, topArtist{st.ColumnText(0), st.ColumnText(1), st.ColumnText(4), st.ColumnInt(2), st.ColumnInt(3)})
 		})
 
 	q(`SELECT al.id, al.name, a.name, COUNT(*) plays, COALESCE(SUM(s.duration), 0) secs
 	   FROM play_history ph JOIN song s ON s.id = ph.song_id JOIN album al ON al.id = s.album_id JOIN artist a ON a.id = al.artist_id
-	   WHERE ph.played_at >= ? GROUP BY al.id ORDER BY plays DESC, secs DESC, al.name LIMIT ?`,
-		[]any{since, topN}, func(st *sqlite.Stmt) {
+	   WHERE ph.user_id = ? AND ph.played_at >= ? GROUP BY al.id ORDER BY plays DESC, secs DESC, al.name LIMIT ?`,
+		[]any{user, since, topN}, func(st *sqlite.Stmt) {
 			resp.TopAlbums = append(resp.TopAlbums, topAlbum{st.ColumnText(0), st.ColumnText(1), st.ColumnText(2), st.ColumnInt(3), st.ColumnInt(4)})
 		})
 
 	q(`SELECT s.id, s.title, a.name, s.album_id, COUNT(*) plays, COALESCE(SUM(s.duration), 0) secs
 	   FROM play_history ph JOIN song s ON s.id = ph.song_id JOIN artist a ON a.id = s.artist_id
-	   WHERE ph.played_at >= ? GROUP BY s.id ORDER BY plays DESC, secs DESC, s.title LIMIT ?`,
-		[]any{since, topN}, func(st *sqlite.Stmt) {
+	   WHERE ph.user_id = ? AND ph.played_at >= ? GROUP BY s.id ORDER BY plays DESC, secs DESC, s.title LIMIT ?`,
+		[]any{user, since, topN}, func(st *sqlite.Stmt) {
 			resp.TopSongs = append(resp.TopSongs, topSong{st.ColumnText(0), st.ColumnText(1), st.ColumnText(2), st.ColumnText(3), st.ColumnInt(4), st.ColumnInt(5)})
 		})
 
 	q(`SELECT COALESCE(NULLIF(s.genre, ''), 'Unknown') g, COUNT(*) plays `+from+` GROUP BY g ORDER BY plays DESC, g LIMIT ?`,
-		[]any{since, topN}, func(st *sqlite.Stmt) {
+		[]any{user, since, topN}, func(st *sqlite.Stmt) {
 			resp.Genres = append(resp.Genres, genreCount{st.ColumnText(0), st.ColumnInt(1)})
 		})
 
@@ -228,7 +228,7 @@ func startOfDay(date time.Time, loc *time.Location) time.Time {
 
 // listeningStart returns the first bucket's date and the bucket size.
 // ok is false only for range=all when there are no plays yet.
-func listeningStart(conn *sqlite.Conn, rng string, today time.Time, loc *time.Location) (start time.Time, bucket string, ok bool, err error) {
+func listeningStart(conn *sqlite.Conn, user, rng string, today time.Time, loc *time.Location) (start time.Time, bucket string, ok bool, err error) {
 	switch rng {
 	case "7d", "30d", "90d":
 		days, _ := strconv.Atoi(rng[:len(rng)-1])
@@ -237,8 +237,8 @@ func listeningStart(conn *sqlite.Conn, rng string, today time.Time, loc *time.Lo
 		return time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, time.UTC), "month", true, nil
 	}
 	var first string
-	err = sqlitex.ExecuteTransient(conn, `SELECT COALESCE(MIN(played_at), '') FROM play_history WHERE datetime(played_at) IS NOT NULL`,
-		&sqlitex.ExecOptions{ResultFunc: func(st *sqlite.Stmt) error { first = st.ColumnText(0); return nil }})
+	err = sqlitex.ExecuteTransient(conn, `SELECT COALESCE(MIN(played_at), '') FROM play_history WHERE user_id = ? AND datetime(played_at) IS NOT NULL`,
+		&sqlitex.ExecOptions{Args: []any{user}, ResultFunc: func(st *sqlite.Stmt) error { first = st.ColumnText(0); return nil }})
 	if err != nil || first == "" {
 		return time.Time{}, "month", false, err
 	}

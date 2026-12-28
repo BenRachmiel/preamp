@@ -117,6 +117,8 @@ Tested with (pickiest first):
 
 A separate port (`:4534`) serves [Rig](https://github.com/BenRachmiel/rig): credentials, scans, listening statistics, and the gaps in the library (missing art, years, genres and synced lyrics). It is internal only; see below.
 
+Credentials, stars, ratings, playlists, plays and listening statistics belong to a username. The library is shared.
+
 ## Auth
 
 Three Subsonic auth methods, checked in order:
@@ -161,6 +163,13 @@ Both mint, renew, and revoke credentials scoped per authenticated user.
 | `PREAMP_LISTENBRAINZ_TOKEN` | -- | ListenBrainz user token; enables scrobble forwarding |
 | `PREAMP_LISTENBRAINZ_USER` | -- | Only forward this Subsonic user's plays (default: everyone) |
 | `PREAMP_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API base URL |
+| `PREAMP_RENAME_USERS` | -- | `old=new,old=new`: move users' credentials, plays, stars, ratings and playlists at startup |
+
+### Renaming a user
+
+Set `PREAMP_RENAME_USERS` (chart: `config.renameUsers`) and restart. Where both names have starred or rated the
+same thing, the new name's wins. The log reports the rows moved; once done, remove the setting. Clients that sign in
+with a token or password must use the new username; API keys keep working.
 
 ### ListenBrainz scrobbling
 

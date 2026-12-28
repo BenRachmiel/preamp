@@ -93,6 +93,9 @@ func TestPlayHistoryHappyPath(t *testing.T) {
 
 	// First entry should be s1 (Dancing Queen).
 	e := resp.Entries[0]
+	if e.User != "testuser" {
+		t.Errorf("entries[0].user = %q, want testuser", e.User)
+	}
 	if e.SongID != "s1" {
 		t.Errorf("entries[0].songId = %q, want s1", e.SongID)
 	}

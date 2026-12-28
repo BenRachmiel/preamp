@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -194,5 +195,20 @@ func TestLoadEncryptionKeyValid32Bytes(t *testing.T) {
 	_, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+}
+
+func TestParseRenames(t *testing.T) {
+	got, err := parseRenames("rig=Alice, abc=Alice")
+	if want := []UserRename{{"rig", "Alice"}, {"abc", "Alice"}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v, %v; want %v", got, err, want)
+	}
+	if got, err := parseRenames(""); err != nil || got != nil {
+		t.Errorf("empty: got %v, %v", got, err)
+	}
+	for _, spec := range []string{"rig", "=a", "a=", "a=a", "a=b,b=c", "a=b,"} {
+		if _, err := parseRenames(spec); err == nil {
+			t.Errorf("%q should be rejected", spec)
+		}
 	}
 }

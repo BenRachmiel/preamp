@@ -14,6 +14,7 @@ config:
   collectorTokenEnabled: false  # set true + add PREAMP_COLLECTOR_TOKEN to secret
   listenbrainzEnabled: false    # set true + add PREAMP_LISTENBRAINZ_TOKEN to secret
   listenbrainzUser: ""          # optional: only forward this Subsonic user's plays
+  renameUsers: ""               # "old=new,old=new": move users' data at startup
 
 # -- UI + oauth2-proxy sidecar (set enabled: false to disable the management UI)
 ui:

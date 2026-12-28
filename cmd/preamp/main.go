@@ -38,6 +38,16 @@ func main() {
 	}
 	defer database.Close()
 
+	// Before anything serves, so no request sees a half-moved user.
+	for _, r := range cfg.RenameUsers {
+		moved, err := database.RenameUser(r.From, r.To)
+		if err != nil {
+			log.Error("renaming user", "from", r.From, "to", r.To, "err", err)
+			os.Exit(1)
+		}
+		log.Info("renamed user", "from", r.From, "to", r.To, "rows", moved)
+	}
+
 	if cfg.AuthDisabled {
 		log.Warn("PREAMP_NO_AUTH=1 — auth disabled, all requests pass through")
 	} else if cfg.EncryptionKey == "" {
