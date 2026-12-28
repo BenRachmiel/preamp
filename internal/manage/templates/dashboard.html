@@ -24,9 +24,19 @@
         <option value="0">No expiry</option>
       </select>
     </div>
+    <div class="options">
     <div class="checkbox-row">
       <input type="checkbox" id="legacy_auth" name="legacy_auth" value="1">
       <label for="legacy_auth">Enable legacy (token/password) auth</label>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" id="no_history" name="no_history" value="1">
+      <label for="no_history">Record no plays</label>
+    </div>
+    <div class="checkbox-row">
+      <input type="checkbox" id="read_only" name="read_only" value="1">
+      <label for="read_only">No changes to stars, ratings or playlists</label>
+    </div>
     </div>
     <button type="submit">Mint Credential</button>
   </div>
@@ -52,4 +62,37 @@
     {{end}}
   </tbody>
 </table>
+
+{{if .Users}}
+<h2>Users</h2>
+<table>
+  <thead>
+    <tr>
+      <th>Name</th>
+      <th>Role</th>
+      <th>Status</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Users}}
+    <tr>
+      <td>{{.Name}}{{with .Email}}<br><small>{{.}}</small>{{end}}</td>
+      <td>{{if .Superadmin}}superadmin{{else}}{{.Role}}{{end}}</td>
+      <td>{{if eq .Status "pending"}}<span class="badge badge-legacy">pending</span>{{else if eq .Status "disabled"}}<span class="badge badge-expired">disabled</span>{{else}}{{.Status}}{{end}}</td>
+      <td class="actions">
+        {{if .Manageable}}
+        {{if eq .Status "active"}}<button class="secondary" hx-post="/manage/users/{{.ID}}" hx-vals='{"status":"disabled"}'>Disable</button>
+        {{else}}<button hx-post="/manage/users/{{.ID}}" hx-vals='{"status":"active"}'>{{if eq .Status "pending"}}Approve{{else}}Enable{{end}}</button>{{end}}
+        {{if .RoleOpen}}{{if eq .Role "admin"}}<button class="secondary" hx-post="/manage/users/{{.ID}}" hx-vals='{"role":"listener"}'>Remove admin</button>
+        {{else}}<button class="secondary" hx-post="/manage/users/{{.ID}}" hx-vals='{"role":"admin"}'>Make admin</button>{{end}}{{end}}
+        <button class="danger" hx-delete="/manage/users/{{.ID}}"
+          hx-confirm="Remove {{.Name}}? Their credentials, stars, playlists and history are deleted.">Remove</button>
+        {{end}}
+      </td>
+    </tr>
+    {{end}}
+  </tbody>
+</table>
+{{end}}
 {{end}}

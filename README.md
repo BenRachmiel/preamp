@@ -6,10 +6,12 @@
 
 **A minimal Subsonic server for your own music, with real single sign-on.**
 
+**Work in progress.** It is deployed and in use, but not in its final state.
+
 [![CI](https://github.com/BenRachmiel/preamp/actions/workflows/ci.yaml/badge.svg)](https://github.com/BenRachmiel/preamp/actions/workflows/ci.yaml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
-16 MB binary &nbsp;·&nbsp; 7 MB image &nbsp;·&nbsp; 27 MB of RAM &nbsp;·&nbsp; serving in under a second
+16 MB binary &nbsp;·&nbsp; 7 MB image &nbsp;·&nbsp; 34 MB of RAM &nbsp;·&nbsp; serving in under a second
 
 </div>
 
@@ -52,12 +54,18 @@ go run ./cmd/preamp/
 
 Subsonic API on `:4533`, admin API on `:4534`. Point your client at `http://localhost:4533`.
 
+Outside `PREAMP_NO_AUTH`, preamp starts only if you say who is in charge: `PREAMP_SUPERADMINS` to name them, or
+`PREAMP_OPEN=1` to trust everyone who can sign in. See [Users](#users).
+
 ### Docker
 
 ```bash
 echo "admin:yourpassword" > admin-secret
-docker compose up --build
+MUSIC_DIR=/path/to/music docker compose up --build
 ```
+
+Sign in at `http://localhost:4533/manage/` to mint a login for your player. Change the example
+`PREAMP_ENCRYPTION_KEY` in `docker-compose.yml` before you keep anything in it.
 
 Or use the published image:
 
@@ -68,8 +76,33 @@ docker pull ghcr.io/benrachmiel/preamp/images/preamp-core:latest
 ### Helm
 
 ```bash
-helm install preamp chart/preamp/ -f values-pedals.yaml -n pedals
+helm install preamp chart/preamp/ -f my-values.yaml
 ```
+
+The smallest values file that brings up the web UI behind your OIDC provider:
+
+```yaml
+config:
+  superadmins: ["your-oidc-sub"]   # or: open: true
+ui:
+  oauthProxy:
+    issuerURL: https://auth.example.com
+    clientID: preamp
+    extraArgs: ["--email-domain=*"]  # oauth2-proxy needs to be told whom to let in
+secrets:
+  encryptionKey: ""      # openssl rand -hex 32
+  oidcClientSecret: ""
+  oauthCookieSecret: ""  # openssl rand -hex 16
+ingress:
+  enabled: true
+  host: preamp.example.com
+persistence:
+  music:
+    existingClaim: my-music
+```
+
+Register `https://preamp.example.com/oauth2/callback` with the provider. To find your subject, start with any value,
+sign in, and copy it from the `new user` line in the log.
 
 Chart includes deployment, service, ingress, HTTPRoute (Gateway API), secrets, PVCs, and optional oauth2-proxy sidecar.
 
@@ -79,7 +112,7 @@ Chart includes deployment, service, ingress, HTTPRoute (Gateway API), secrets, P
 |--------|-------|
 | Binary size | 16 MB |
 | Image size (compressed) | 7 MB |
-| RAM after indexing 1,500 tracks | 27 MB |
+| RAM after indexing 1,500 tracks | 34 MB |
 | First scan of 1,500 tracks | 0.8 s |
 | Startup to serving | < 1 s |
 | Direct dependencies | 6 (all pure Go) |
@@ -115,19 +148,31 @@ Tested with (pickiest first):
 
 ### Admin API
 
-A separate port (`:4534`) serves [Rig](https://github.com/BenRachmiel/rig): users, credentials, scans, listening statistics, play history, and the gaps in the library (missing art, years, genres and synced lyrics). It also serves `/rest/` for whoever the trusted headers name, so a front end needs no credential of its own. It is internal only; see below.
+A separate port (`:4534`) serves [Rig](https://github.com/BenRachmiel/rig): users, credentials, scans, listening statistics, play history, and the gaps in the library (missing art, years, genres and synced lyrics). It also serves `/rest/` for whoever the trusted headers name, so a front end needs no credential of its own. It is internal only; see [Auth](#auth).
 
 ### Users
 
 The library is shared. Credentials, stars, ratings, playlists, plays and listening statistics belong to a user, who is
-created the first time they sign in and is identified by the provider's permanent id (the OIDC `sub`), so a change of
-name loses nothing. Clients that sign in with a token or password use the user's name; API keys need no name.
+created the first time they sign in.
 
-There are three tiers. `PREAMP_SUPERADMINS` lists the subjects of superadmins, who alone grant and remove the admin
-role. Anyone new waits for an admin to approve their account. preamp will not start without superadmins unless
-`PREAMP_OPEN=1` says that everyone who signs in is one, and nobody waits. Admins
-scan the library, manage listeners (`/admin/users`) and their credentials; listeners only use it. A credential can also be limited to record no plays, or to change no stars, ratings or playlists. See
-[docs/multi-user.md](docs/multi-user.md).
+| Role | Can |
+|------|-----|
+| Listener | Play, and keep their own stars, ratings, playlists and credentials |
+| Admin | Also scan, approve, disable and remove listeners, and see and revoke listeners' credentials |
+| Superadmin | Also grant and remove the admin role. Listed in `PREAMP_SUPERADMINS`, so nobody can demote them in the app |
+
+A new account waits as *pending* until an admin approves it. With `PREAMP_OPEN=1` and no superadmins, nobody waits and
+everyone is one.
+
+A user is identified by their sign-in **subject**: the OIDC `sub`, or the login name with
+`PREAMP_ADMIN_SECRET_FILE`. To find yours, sign in once and look for `new user` in the log, then put it in
+`PREAMP_SUPERADMINS` and restart.
+
+Clients that sign in with a token or password use the user's name as the username; API keys need none. A credential
+can also record no plays, or change no stars, ratings or playlists.
+
+Upgrading from a single-user release changes the database for good, so back it up first and read
+[Upgrading](docs/multi-user.md#upgrading). The rest of the design is in [docs/multi-user.md](docs/multi-user.md).
 
 ## Auth
 
@@ -139,7 +184,7 @@ Three Subsonic auth methods, checked in order:
 
 Credentials are minted via the management UI with configurable TTL (default 7 days), per-client labels, and instant revocation. Failed attempts are limited to 10 per 5 minutes per peer address (forwarding headers are ignored). The limit applies to guessable secrets only: a request presenting a generated secret is always accepted, so clients behind a shared reverse proxy cannot lock each other out.
 
-The admin port trusts the `Remote-User` header as the user's subject, with `Remote-Name` and `Remote-Email` (percent-encoded). The Helm chart's NetworkPolicy limits it to the pods in `networkPolicy.adminClients`; on Cilium clusters that already allow all in-cluster traffic, also set `networkPolicy.ciliumDeny=true`.
+The admin port trusts the `Remote-User` header as the user's subject, with `Remote-Name` and `Remote-Email` (percent-encoded). Whoever reaches it can act as anyone. The Helm chart's NetworkPolicy limits it to the pods in `networkPolicy.adminClients`; on Cilium clusters that already allow all in-cluster traffic, also set `networkPolicy.ciliumDeny=true`.
 
 ## Management UI
 
@@ -148,9 +193,11 @@ Two options for credential lifecycle management:
 | Mode | Stack | Auth |
 |------|-------|------|
 | Built-in | Go templates + HTMX at `/manage/` | OIDC or file-secret |
-| SPA | Preact container + oauth2-proxy sidecar | OIDC via oauth2-proxy |
+| SPA (`ui/`) | Preact container + oauth2-proxy sidecar (Helm) | OIDC via oauth2-proxy |
 
-Both mint, renew, and revoke credentials scoped per authenticated user.
+Both mint, renew and revoke your own credentials, including ones that record no plays or are read-only. Admins also get
+a list of users there, to approve, disable and remove accounts; superadmins can grant and remove the admin role.
+Seeing or revoking other people's credentials takes the admin API or [Rig](https://github.com/BenRachmiel/rig).
 
 ## Configuration
 
@@ -167,6 +214,7 @@ Both mint, renew, and revoke credentials scoped per authenticated user.
 | `PREAMP_DEV_USERNAME` | -- | Seed a dev credential on startup |
 | `PREAMP_DEV_PASSWORD` | -- | Password for dev credential |
 | `PREAMP_CREDENTIAL_TTL` | `168h` | Credential lifetime |
+| `PREAMP_COLLECTOR_TOKEN` | -- | Bearer token for `/admin/playhistory` on the admin port |
 | `PREAMP_ADMIN_SECRET_FILE` | -- | File-secret auth (`username:password`) |
 | `PREAMP_OIDC_ISSUER` | -- | OIDC provider URL |
 | `PREAMP_OIDC_CLIENT_ID` | -- | OIDC client ID |
@@ -181,8 +229,8 @@ Both mint, renew, and revoke credentials scoped per authenticated user.
 
 ### ListenBrainz scrobbling
 
-Every play recorded by the Subsonic `scrobble` endpoint (`submission=true`, the default) is forwarded to
-ListenBrainz in batches every 30 s. Now-playing pings (`submission=false`) are not plays and are ignored.
+Plays recorded by the Subsonic `scrobble` endpoint (`submission=true`, the default) are forwarded to
+ListenBrainz in batches every 30 s: those of `PREAMP_LISTENBRAINZ_USER`, or everyone's in open mode. Now-playing pings (`submission=false`) are not plays and are ignored.
 A cursor in SQLite advances only after ListenBrainz accepts a batch, so restarts and outages lose nothing.
 Enabling it never replays existing history: forwarding starts after the newest play already recorded.
 A 401 (bad token) or 5xx is retried with backoff; a listen ListenBrainz rejects with 400 is logged and skipped.
@@ -222,7 +270,7 @@ No ORM. No web framework. No config library. Streaming uses `http.ServeContent` 
 
 - **Transcoding** -- clients get original files. If needed, ffmpeg as a sidecar, not in the binary.
 - **Video, podcasts, chat, radio, jukebox** -- not a media center.
-- **Multi-user library scoping** -- single-user server by design.
+- **Separate libraries, groups or quotas** -- everyone shares one library.
 
 ## License
 

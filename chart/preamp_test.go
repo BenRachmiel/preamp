@@ -54,13 +54,13 @@ func TestNetworkPolicyDefault(t *testing.T) {
 func TestNetworkPolicyWithUI(t *testing.T) {
 	got := render(t, "ui.enabled=true", "ui.oauthProxy.issuerURL=https://idp", "ui.oauthProxy.clientID=x",
 		"networkPolicy.ciliumDeny=true")
-	assertContains(t, got, true, "port: 4180", `port: "80"`)
+	assertContains(t, got, true, "port: 4180", `port: "8080"`)
 }
 
 func TestNetworkPolicyCiliumDeny(t *testing.T) {
 	got := render(t, "networkPolicy.ciliumDeny=true")
 	assertContains(t, got, true, "kind: CiliumNetworkPolicy", "ingressDeny:", `values: ["music"]`, `port: "4534"`)
-	assertContains(t, got, false, `port: "4533"`, `port: "80"`)
+	assertContains(t, got, false, `port: "4533"`, `port: "8080"`)
 }
 
 func TestNetworkPolicyNoAdminClients(t *testing.T) {

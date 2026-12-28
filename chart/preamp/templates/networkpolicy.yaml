@@ -1,6 +1,6 @@
 {{- if .Values.networkPolicy.enabled }}
 # The admin port (4534) trusts the Remote-User header, so only the named pods may
-# reach it. The other ports stay open; the UI sidecar's port 80, which forwards
+# reach it. The other ports stay open; the UI sidecar's port 8080, which forwards
 # to 4534, is reachable only from inside the pod.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -65,7 +65,7 @@ spec:
             - port: "4534"
               protocol: TCP
             {{- if $.Values.ui.enabled }}
-            - port: "80"
+            - port: "8080"
               protocol: TCP
             {{- end }}
     # non-pod sources

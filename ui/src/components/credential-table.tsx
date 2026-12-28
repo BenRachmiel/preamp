@@ -36,6 +36,11 @@ export function CredentialTable({ credentials, onRenew, onRevoke }: Props) {
                 <span class={`inline-flex items-center rounded-md px-2 py-1 text-xs font-medium ${c.legacy_auth ? "badge-legacy" : "badge-apikey"}`}>
                   {c.legacy_auth ? "Legacy" : "API Key"}
                 </span>
+                {(c.no_history || c.read_only) && (
+                  <div class="mt-1 text-xs text-muted-foreground">
+                    {[c.no_history && "no history", c.read_only && "read-only"].filter(Boolean).join(" · ")}
+                  </div>
+                )}
               </td>
               <td class="text-muted-foreground">{relativeTime(c.created_at)}</td>
               <td>

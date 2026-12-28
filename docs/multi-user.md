@@ -1,7 +1,8 @@
 # Multi-user design
 
-Status: in review on the `multiuser` branches of preamp, rig and talos-cluster; not deployed.
-The Dex changes under "More sign-in providers" are not made.
+Status: a work in progress. It is merged and deployed, but not in its final state.
+Still open: the Dex changes under "More sign-in providers", and the
+[true multi-user checklist](https://github.com/BenRachmiel/rig/issues/8).
 
 ## Aim
 
@@ -25,7 +26,7 @@ user(id INTEGER, subject UNIQUE, name UNIQUE NOCASE, email, status, role, create
 ## Access
 
 - `status`: `pending`, `active` or `disabled`. Only active users can do anything besides learn their status.
-- `role`: `admin` or `listener`, stored and set on rig's Users page.
+- `role`: `admin` or `listener`, stored and set on the Users page of rig or of preamp's own UIs.
 - **Superadmin** is not stored: `PREAMP_SUPERADMINS` lists the subjects. Nothing in the UI can demote, disable or
   remove them. preamp refuses to start with none unless `PREAMP_OPEN=1`, where everyone is one and nobody waits.
 - A new user is `pending` until an admin approves them. At most 100 can wait.

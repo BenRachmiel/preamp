@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals"
-import { adminApi, type Credential } from "../lib/api"
+import { adminApi, type Credential, type NewCredential } from "../lib/api"
 
 export const credentials = signal<Credential[]>([])
 export const credentialsLoading = signal(false)
@@ -13,11 +13,7 @@ export async function fetchCredentials() {
   }
 }
 
-export async function createCredential(body: {
-  client_name: string
-  legacy_auth: boolean
-  ttl: string
-}) {
+export async function createCredential(body: NewCredential) {
   const result = await adminApi.createCredential(body)
   await fetchCredentials()
   return result

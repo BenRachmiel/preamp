@@ -8,7 +8,7 @@ interface Issue {
   count: number
 }
 
-export function LibraryPage() {
+export function LibraryPage({ admin }: { admin: boolean }) {
   useEffect(() => {
     fetchStats()
     fetchScanStatus()
@@ -67,14 +67,16 @@ export function LibraryPage() {
                 : `Last scan: ${scan.count} tracks indexed`}
             </p>
           </div>
-          <button
-            type="button"
-            disabled={scan.scanning}
-            onClick={() => startScan()}
-            class="btn btn-primary"
-          >
-            {scan.scanning ? "Scanning..." : "Rescan Library"}
-          </button>
+          {admin && (
+            <button
+              type="button"
+              disabled={scan.scanning}
+              onClick={() => startScan()}
+              class="btn btn-primary"
+            >
+              {scan.scanning ? "Scanning..." : "Rescan Library"}
+            </button>
+          )}
         </div>
       </div>
     </div>
