@@ -1,99 +1,92 @@
 # Multi-user design
 
-Status: designed, not built. The local `multiuser` branches (preamp, rig, talos-cluster) hold an earlier
-version that keys users by login name; nothing from them is pushed.
+Status: built on the local `multiuser` branches (preamp, rig, talos-cluster); nothing is pushed or deployed.
+The Dex changes under "More sign-in providers" are not made.
 
 ## Aim
 
 preamp stays small and fast and owns users and their data. rig builds features on its API.
 
-## Decided
-
-### Users are records in preamp
+## Users
 
 ```
-user(id, subject UNIQUE, name UNIQUE, disabled_at, created_at)
+user(id, subject UNIQUE, name UNIQUE, email, status, role, created_at)
 ```
 
 - `id` is preamp's own. `credential`, `play_history`, `star`, `rating` and `playlist` refer to it.
-- `subject` is the sign-in provider's permanent id for the person (OIDC `sub`). It identifies them.
-- `name` is the login shown in the UI and used as the Subsonic `u=`. It follows a rename at the provider.
-- A user is created the first time they are seen; the sign-in proxy decides who gets that far.
+- `subject` is the sign-in provider's permanent id (OIDC `sub`). It identifies the person.
+- `name` is what they are called, and the Subsonic `u=`. It follows a rename at the provider. If another
+  user holds it, the newcomer gets a suffix, so nobody inherits data.
+- A user is created the first time they are seen. preamp logs it, with the subject.
 
-### rig acts for the signed-in user
+## Access
 
-The internal port serves `/rest/` as well, trusting the same headers as `/admin/`: the subject and the name.
-rig then needs no API key per person, and `rig-reverb` credentials go away. The public port is unchanged and
-ignores these headers.
-
-Whoever reaches the internal port can act as anyone, so only rig should. Drop `gain-downloader` from the
-chart's `networkPolicy.adminClients`.
-
-### Roles: preamp decides, each side enforces what it performs
+- `status`: `pending`, `active` or `disabled`. Only active users can do anything besides learn their status.
+- `role`: `admin` or `listener`.
+- `PREAMP_ADMINS` lists subjects that are always active admins and cannot be changed from the UI. It is how
+  the first admin exists. Unset, everyone is an admin and nobody waits, as before users existed.
+- With it set, a new user is `pending` until an admin approves them on rig's Users page. At most 100 can wait.
+- Admins cannot change or remove themselves, so one is always left.
+- **Disable** refuses their credentials and web requests at once (rig reuses an answer for 10 s) and keeps their
+  data. **Remove** deletes it. Signing in again after removal makes a new pending account.
 
 | Action | Enforced by |
 |--------|-------------|
-| Rescan (`/admin/scan`, Subsonic `startScan`), managing users | preamp |
+| Rescan (`/admin/scan`, `startScan`), managing users, everyone's play history | preamp |
 | Editing, moving, deleting and uploading files; imports and the inbox; Discover changes | rig |
-| Own stars, ratings, plays, playlists and credentials | anyone, on their own data only |
+| Own stars, ratings, plays, playlists and credentials | any active user, on their own data |
 
-preamp never sees rig's file changes: its music volume is read-only. rig asks preamp who the caller is
-(`/admin/whoami`: name, admin, disabled) and treats no answer as "not an admin".
+preamp never sees rig's file changes (its music volume is read-only), so rig enforces those, using
+`/admin/whoami`. No answer means no access.
 
-## Proposed, to confirm before building
+## rig acts for the signed-in user
 
-### Admins come from config
+The internal port serves `/rest/` as well as `/admin/`, trusting `Remote-User` (the subject), `Remote-Name` and
+`Remote-Email`. rig holds no API keys. The public port ignores these headers. Whoever reaches the internal port
+can act as anyone, so the NetworkPolicy lets only rig in.
 
-`PREAMP_ADMINS` lists subjects (a name could be taken over after a rename). The role is worked out per
-request, not stored. Unset means everyone is an admin, as today. `getUser` reports the real role, and only
-for the caller unless they are an admin. Roles from provider groups can replace the list later.
+## Credential limits
 
-### Disabling and removing
+A credential can be private (its plays are not recorded, so they reach neither statistics nor ListenBrainz) or
+read-only (no changes to stars, ratings or playlists).
 
-Leaving the GitHub org stops web sign-in but not existing Subsonic credentials. So admins can:
+## Deleted files keep people's data
 
-- **disable** a user: credentials and web requests are refused (rig refuses all of its API to them), data stays;
-- **remove** a user: their credentials and data are deleted.
+A vanished song that someone's plays, stars, ratings or playlists refer to is remembered in `missing_song`. It
+is hidden meanwhile, and gets its id back when a file with the same audio appears. Not covered: album and artist
+stars (a returning album gets a new id), and a different rip of the same track.
 
-### A name already taken
+## For building on in rig
 
-If a new subject arrives with a name another user holds, the holder keeps it and the newcomer gets a suffixed
-name. They never inherit data.
+- `GET /admin/history?since=<rowid>`: the caller's plays after a position. Not yet forwarded by rig.
+- `getPlaylists` includes other users' public playlists.
 
-### Deleting a file keeps people's data
+## More sign-in providers
 
-Today a vanished file takes everyone's plays, stars and playlist entries with it. Instead:
+Approval works with whatever signs people in; what is missing is a way for strangers to get that far.
+oauth2-proxy takes one provider, so the choice belongs in Dex, as more connectors.
 
-- remember the song (`id, fingerprint, path, title, artist, album`) and keep the rows that refer to it;
-- hide it everywhere while it is gone; give it the old id when the same audio returns.
+Dex serves every app on the cluster, and most trust anyone it signs in. So before adding an open connector,
+limit **every other client** to `allowedConnectors: [github]`, and leave rig's unrestricted. GitHub sign-in is
+limited to one org today, which rig would need a second, unrestricted connector (or provider) to get past.
+The same person signing in through two connectors is two users; there is no account linking.
 
-To handle when building:
+## Upgrading
 
-- `play_history` and `playlist_song` lose their foreign key to `song`.
-- Playlist edits are by position, so hidden entries must not shift the positions a client sends.
-- Album and artist stars are not restored by this: a returning album gets a new id.
-- A different rip has different audio. Matching by tags is left for later.
+1. Every username that data was filed under becomes an active user, with that string as subject and name.
+   What was filed under an OIDC `sub` therefore already belongs to that person, and gets their name at next
+   sign-in.
+2. `PREAMP_MERGE_USERS="rig=<sub>"` moves what the old web player filed under `rig`.
 
-### Credential limits
+**Back up the database first.** The schema change is not reversible: an older preamp cannot read it.
 
-A credential can be marked to record no plays (so nothing reaches stats or ListenBrainz), or to be unable to
-change stars, ratings and playlists.
+Check that the subject in `PREAMP_ADMINS` is right before deploying (it is the value the old database files your
+web credentials under). If it is wrong, you sign in as a pending user: take the subject from preamp's log and
+fix the setting.
 
-### API for rig
-
-- One new primitive: the caller's plays since a position (`seq`), for features built in rig.
-- Totals stay in preamp's SQL; add an index on `play_history(user_id, played_at)`.
-- List other users' public playlists.
-
-## Moving the existing data
-
-1. Each distinct username becomes a user, with that string as both `subject` and `name`. Data filed under the
-   owner's opaque id then already has the right subject, and the name is corrected at first sign-in.
-2. Plays, stars and ratings the web player filed under `rig` are merged into the owner by a one-time setting.
-3. The built-in `/manage/` UI must identify people by `sub`, not `preferred_username`.
-
-Back up the database first. Release rig's changes in the same merge as the preamp version bump: an old rig
-against the new preamp would create a user called `rig` again.
+Deploy rig and preamp together. The new rig cannot use an old preamp (nobody would be let in), and an old rig
+against the new preamp would create a user called `rig` again. So: release preamp, then merge rig's changes
+into the `preamp-update` pull request and merge that once.
 
 ## Not doing
 

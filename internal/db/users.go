@@ -3,6 +3,7 @@ package db
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"zombiezen.com/go/sqlite"
@@ -134,6 +135,8 @@ func saveUser(conn *sqlite.Conn, subject, name, email string, access Access) (u 
 			id, subject, name, email, status, RoleListener); err != nil {
 			return User{}, err
 		}
+		// The subject is what PREAMP_ADMINS takes, and this is where to find it.
+		slog.Info("new user", "name", name, "subject", subject, "status", status)
 		return OneUser(conn, "WHERE id = ?", id)
 	case err != nil:
 		return User{}, err
