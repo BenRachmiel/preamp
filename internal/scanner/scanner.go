@@ -784,7 +784,9 @@ func (s *Scanner) deleteOrphans(conn *sqlite.Conn, changes remap) (err error) {
 		 WHERE id NOT IN (SELECT album_id FROM song) AND ` + annotated,
 		`INSERT OR REPLACE INTO missing_group (id, artist_id, name) SELECT id, '', name FROM artist x
 		 WHERE id NOT IN (SELECT artist_id FROM song)
-		   AND id NOT IN (SELECT artist_id FROM album WHERE id IN (SELECT album_id FROM song)) AND ` + annotated,
+		   AND id NOT IN (SELECT artist_id FROM album WHERE id IN (SELECT album_id FROM song))
+		   -- A remembered album is found again by its artist's id.
+		   AND (id IN (SELECT artist_id FROM missing_group) OR ` + annotated + `)`,
 	} {
 		if err := sqlitex.ExecuteTransient(conn, query, nil); err != nil {
 			return err

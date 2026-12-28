@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"slices"
 
-	"zombiezen.com/go/sqlite/sqlitex"
-
 	"github.com/BenRachmiel/preamp/internal/db"
 )
 
@@ -26,12 +24,10 @@ type adminUser struct {
 
 func (s *Server) adminUserView(u db.User, caller *principal) adminUser {
 	listed := s.access().Listed(u)
-	if listed {
-		u.Status, u.Role = db.StatusActive, db.RoleAdmin
-	}
+	u = s.access().Effective(u)
 	locked := !s.access().Manages(caller.User, u)
 	return adminUser{u.ID, u.Name, u.Email, u.Status, u.Role, db.WithZone(u.CreatedAt), listed,
-		locked, locked || !s.access().Superadmin(caller.User)}
+		locked, locked || !s.access().MaySetRole(caller.User)}
 }
 
 // handleAdminListUsers lists those waiting for approval first.
@@ -81,27 +77,17 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) e
 	if err != nil {
 		return err
 	}
-	if req.Status != nil {
-		u.Status = *req.Status
+	if req.Role != nil && *req.Role == u.Role {
+		req.Role = nil
 	}
-	if req.Role != nil && *req.Role != u.Role {
-		if !s.access().Superadmin(principalFrom(r).User) {
-			return &apiError{http.StatusForbidden, "only a superadmin can grant or remove admin"}
-		}
-		u.Role = *req.Role
+	if req.Role != nil && !s.access().MaySetRole(principalFrom(r).User) {
+		return &apiError{http.StatusForbidden, "only a superadmin can grant or remove admin"}
 	}
-	if !slices.Contains([]string{db.StatusActive, db.StatusDisabled, db.StatusPending}, u.Status) ||
-		!slices.Contains([]string{db.RoleAdmin, db.RoleListener}, u.Role) {
+	if req.Status != nil && !slices.Contains([]string{db.StatusActive, db.StatusDisabled, db.StatusPending}, *req.Status) ||
+		req.Role != nil && !slices.Contains([]string{db.RoleAdmin, db.RoleListener}, *req.Role) {
 		return &apiError{http.StatusBadRequest, "unknown status or role"}
 	}
-
-	conn, put, err := s.db.WriteConn()
-	if err != nil {
-		return err
-	}
-	defer put()
-	if err := sqlitex.ExecuteTransient(conn, "UPDATE user SET status = ?, role = ? WHERE id = ?",
-		&sqlitex.ExecOptions{Args: []any{u.Status, u.Role, u.ID}}); err != nil {
+	if u, err = s.db.UpdateUser(u.ID, req.Status, req.Role); err != nil {
 		return err
 	}
 	s.audit(r, u, "changed account", "status", u.Status, "role", u.Role)

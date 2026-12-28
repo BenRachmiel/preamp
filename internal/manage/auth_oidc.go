@@ -42,7 +42,7 @@ func NewOIDCAuthenticator(ctx context.Context, issuerURL, clientID, clientSecret
 		ClientSecret: clientSecret,
 		Endpoint:     provider.Endpoint(),
 		RedirectURL:  redirectURI,
-		Scopes:       []string{oidc.ScopeOpenID, "profile"},
+		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
 	}
 
 	verifier := provider.Verifier(&oidc.Config{ClientID: clientID})

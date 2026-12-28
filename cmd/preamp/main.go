@@ -40,7 +40,7 @@ func main() {
 
 	// Before anything serves, so no request sees a half-moved user.
 	for _, m := range cfg.MergeUsers {
-		moved, err := database.MergeUsers(m.From, m.To)
+		moved, err := database.MergeUsers(m.From, m.To, db.Access{Superadmins: cfg.Superadmins})
 		if err != nil {
 			log.Error("merging users", "from", m.From, "to", m.To, "err", err)
 			os.Exit(1)

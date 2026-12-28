@@ -266,14 +266,6 @@ func (s *Server) lookupKeyDigest(digest []byte) (id string, err error) {
 	return id, err
 }
 
-// flushAPIKeyCache clears all cached API key entries.
-func (s *Server) flushAPIKeyCache() {
-	s.apiKeyCache.Range(func(key, _ any) bool {
-		s.apiKeyCache.Delete(key)
-		return true
-	})
-}
-
 // authenticatePassword tries the user's legacy credentials until matches accepts
 // one's password.
 func (s *Server) authenticatePassword(name string, matches func(password string) bool) (p *principal, strong bool, err error) {
@@ -351,7 +343,7 @@ func (s *Server) loadLegacyCredentials(name string) ([]credential, error) {
 	var creds []credential
 	err = sqlitex.ExecuteTransient(conn,
 		`SELECT id, encrypted_password FROM credential
-		 WHERE user_id = (SELECT id FROM user WHERE name = ?) AND legacy_auth = 1 AND encrypted_password IS NOT NULL
+		 WHERE user_id IN (SELECT id FROM user WHERE name = ?1 OR subject = ?1) AND legacy_auth = 1 AND encrypted_password IS NOT NULL
 		   AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%S', 'now'))`,
 		&sqlitex.ExecOptions{
 			Args: []any{name},

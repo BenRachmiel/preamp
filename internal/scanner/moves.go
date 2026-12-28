@@ -107,6 +107,9 @@ func (s *Scanner) readUnseen(known map[string]songRow, seen map[string]bool, unr
 			*unreadable = append(*unreadable, path)
 			return nil
 		}
+		if d.IsDir() && s.excluded(path) {
+			return filepath.SkipDir
+		}
 		ext := strings.ToLower(filepath.Ext(path))
 		contentType, ok := supportedExts[ext]
 		if !ok || d.IsDir() || d.Type()&os.ModeSymlink != 0 || seen[path] {

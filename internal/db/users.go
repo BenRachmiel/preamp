@@ -48,6 +48,18 @@ func (a Access) Superadmin(u User) bool { return len(a.Superadmins) == 0 || a.Li
 
 func (a Access) Active(u User) bool { return a.Listed(u) || u.Status == StatusActive }
 
+// MaySetRole reports whether by may grant and remove the admin role.
+func (a Access) MaySetRole(by User) bool { return a.Superadmin(by) }
+
+// Effective is u as they are treated: a listed superadmin is an active admin,
+// whatever is stored.
+func (a Access) Effective(u User) User {
+	if a.Listed(u) {
+		u.Status, u.Role = StatusActive, RoleAdmin
+	}
+	return u
+}
+
 func (a Access) Admin(u User) bool {
 	return a.Active(u) && (a.Superadmin(u) || u.Role == RoleAdmin)
 }
@@ -185,6 +197,28 @@ func freeName(conn *sqlite.Conn, name string, ownID int64) (string, error) {
 	}
 }
 
+// UpdateUser writes only what is given, so that two changes at once both hold.
+func (db *DB) UpdateUser(id int64, status, role *string) (User, error) {
+	conn, put, err := db.WriteConn()
+	if err != nil {
+		return User{}, err
+	}
+	defer put()
+
+	// The driver does not bind a nil pointer as NULL.
+	value := func(p *string) any {
+		if p == nil {
+			return nil
+		}
+		return *p
+	}
+	if err := sqlitex.ExecuteTransient(conn, "UPDATE user SET status = COALESCE(?, status), role = COALESCE(?, role) WHERE id = ?",
+		&sqlitex.ExecOptions{Args: []any{value(status), value(role), id}}); err != nil {
+		return User{}, err
+	}
+	return OneUser(conn, "WHERE id = ?", id)
+}
+
 // DeleteUser removes a user and, by cascade, everything that is theirs.
 func (db *DB) DeleteUser(id int64) error {
 	conn, put, err := db.WriteConn()
@@ -205,7 +239,7 @@ func (db *DB) DeleteUser(id int64) error {
 // MergeUsers moves all that one subject has to another, whose stars and ratings
 // win over duplicates, and removes the first. A missing source is not an error,
 // so the setting that asks for this can stay a while.
-func (db *DB) MergeUsers(from, to string) (moved int, err error) {
+func (db *DB) MergeUsers(from, to string, access Access) (moved int, err error) {
 	if from == "" || to == "" || from == to {
 		return 0, fmt.Errorf("cannot merge user %q into %q", from, to)
 	}
@@ -223,7 +257,11 @@ func (db *DB) MergeUsers(from, to string) (moved int, err error) {
 	} else if err != nil {
 		return 0, err
 	}
-	target, err := saveUser(conn, to, "", "", Access{})
+	target, err := OneUser(conn, "WHERE subject = ?", to)
+	// A mistyped subject must not get a user made for it, and the data with them.
+	if errors.Is(err, ErrNoUser) && access.Listed(User{Subject: to}) {
+		target, err = saveUser(conn, to, "", "", access)
+	}
 	if err != nil {
 		return 0, err
 	}

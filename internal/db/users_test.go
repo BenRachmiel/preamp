@@ -130,7 +130,7 @@ func TestMergeUsers(t *testing.T) {
 		INSERT INTO rating (user_id, item_id, rating) VALUES (%[1]d, 's', 1), (%[2]d, 's', 5);`, rig.ID, me.ID))
 
 	for range 2 { // the setting stays for a while
-		if _, err := database.MergeUsers("rig", "me"); err != nil {
+		if _, err := database.MergeUsers("rig", "me", Access{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -143,8 +143,21 @@ func TestMergeUsers(t *testing.T) {
 			t.Errorf("%s = %q, want %q", query, got, want)
 		}
 	}
-	if _, err := database.MergeUsers("me", "me"); err == nil {
+	if _, err := database.MergeUsers("me", "me", Access{}); err == nil {
 		t.Error("merging a user into themselves succeeded")
+	}
+}
+
+func TestMergeUsersWillNotInventATarget(t *testing.T) {
+	database := testDB(t)
+	signIn(t, database, "rig", "rig", Access{})
+
+	if _, err := database.MergeUsers("rig", "typo", Access{Superadmins: []string{"me"}}); err == nil {
+		t.Error("merged into a user nobody is")
+	}
+	// A superadmin need not have signed in yet.
+	if _, err := database.MergeUsers("rig", "me", Access{Superadmins: []string{"me"}}); err != nil {
+		t.Error(err)
 	}
 }
 

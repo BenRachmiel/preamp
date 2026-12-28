@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/BenRachmiel/preamp/internal/db"
 )
@@ -34,11 +35,13 @@ func (s *Server) handleGetUser(r *http.Request) (*SubsonicResponse, error) {
 	// Without authentication there may be no caller to compare with.
 	admin := true
 	if p := principalFrom(r); p != nil {
-		if username != p.Name && !p.Admin {
+		// Clients set up before users existed may still go by the subject.
+		self := strings.EqualFold(username, p.Name) || username == p.Subject
+		if !self && !p.Admin {
 			return nil, &apiError{50, "only an admin can see other users"}
 		}
 		admin = p.Admin
-		if username != p.Name {
+		if !self {
 			u, err := s.db.UserBy("WHERE name = ?", username)
 			if errors.Is(err, db.ErrNoUser) {
 				return nil, &apiError{70, "user not found"}

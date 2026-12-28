@@ -68,11 +68,7 @@ type whoami struct {
 
 func (s *Server) handleAdminWhoami(w http.ResponseWriter, r *http.Request) error {
 	p := principalFrom(r)
-	status := p.Status
-	if s.access().Active(p.User) {
-		status = db.StatusActive
-	}
-	writeJSON(w, http.StatusOK, whoami{p.ID, p.Name, status, p.Admin})
+	writeJSON(w, http.StatusOK, whoami{p.ID, p.Name, s.access().Effective(p.User).Status, p.Admin})
 	return nil
 }
 
@@ -242,7 +238,6 @@ func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Requ
 	}
 
 	s.audit(r, owner, "revoked credential", "credential", id)
-	s.flushAPIKeyCache()
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

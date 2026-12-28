@@ -1,7 +1,9 @@
 package chart_test
 
 import (
+	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -70,6 +72,18 @@ func TestNetworkPolicyNoAdminClients(t *testing.T) {
 func TestNetworkPolicyDisabled(t *testing.T) {
 	if got := render(t, "networkPolicy.enabled=false"); got != "" {
 		t.Errorf("rendered a policy:\n%s", got)
+	}
+}
+
+// preamp believes the identity headers, so the sidecar must set each itself.
+func TestUIPassesOnNoIdentityFromTheVisitor(t *testing.T) {
+	conf, err := os.ReadFile("../ui/nginx.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, header := range []string{"Remote-User", "Remote-Name", "Remote-Email"} {
+		set := regexp.MustCompile(`proxy_set_header ` + header + ` \$http_x_forwarded_\w+;`)
+		assertContains(t, string(set.Find(conf)), true, header)
 	}
 }
 

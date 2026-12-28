@@ -96,6 +96,7 @@ The same person signing in through two connectors is two users; there is no acco
 1. Once, every username that data was filed under becomes an active user, with that string as subject and name.
    What was filed under an OIDC `sub` therefore already belongs to that person, and gets their name at next
    sign-in.
+   Password and token clients set up with that string keep working: the subject is accepted as `u=` too.
 2. `PREAMP_MERGE_USERS="rig=<sub>"` moves what the old web player filed under `rig`. The built-in `/manage/` UI
    used to file data under the login name when it signed in with OIDC; add `<login>=<sub>` for anyone who used it.
 
