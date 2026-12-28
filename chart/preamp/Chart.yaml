@@ -1,6 +1,6 @@
 apiVersion: v2
 name: preamp
 description: Minimal Subsonic API server with native OIDC authentication
-version: 0.2.23
-appVersion: "0.2.23"
+version: 0.2.24
+appVersion: "0.2.24"
 type: application
