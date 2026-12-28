@@ -30,8 +30,8 @@ type Config struct {
 	ListenBrainzURL   string // PREAMP_LISTENBRAINZ_URL (default https://api.listenbrainz.org)
 	ListenBrainzUser  string // PREAMP_LISTENBRAINZ_USER: only forward the plays of this sign-in subject; empty = all
 
-	// PREAMP_ADMINS ("subject,subject"): users who are always admins. None: everyone is.
-	Admins []string
+	// PREAMP_SUPERADMINS ("subject,subject"): users who decide who is an admin. None: everyone does.
+	Superadmins []string
 	// PREAMP_MERGE_USERS ("from=to,from=to", by subject): users to merge at startup.
 	MergeUsers []UserMerge
 
@@ -99,9 +99,9 @@ func Load() (*Config, error) {
 	c.ListenBrainzURL = envOr("PREAMP_LISTENBRAINZ_URL", "https://api.listenbrainz.org")
 	c.ListenBrainzUser = envOr("PREAMP_LISTENBRAINZ_USER", "")
 
-	for _, subject := range strings.Split(os.Getenv("PREAMP_ADMINS"), ",") {
+	for _, subject := range strings.Split(os.Getenv("PREAMP_SUPERADMINS"), ",") {
 		if subject = strings.TrimSpace(subject); subject != "" {
-			c.Admins = append(c.Admins, subject)
+			c.Superadmins = append(c.Superadmins, subject)
 		}
 	}
 	if c.MergeUsers, err = parseMerges(os.Getenv("PREAMP_MERGE_USERS")); err != nil {

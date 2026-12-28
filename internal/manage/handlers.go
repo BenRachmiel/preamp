@@ -161,7 +161,7 @@ func (s *ManageServer) handleCallback(w http.ResponseWriter, r *http.Request) {
 	s.startSession(w, r, who)
 }
 
-func (s *ManageServer) access() db.Access { return db.Access{Admins: s.cfg.Admins} }
+func (s *ManageServer) access() db.Access { return db.Access{Superadmins: s.cfg.Superadmins} }
 
 func (s *ManageServer) startSession(w http.ResponseWriter, r *http.Request, who Identity) {
 	u, err := s.db.SignIn(who.Subject, who.Name, who.Email, s.access())

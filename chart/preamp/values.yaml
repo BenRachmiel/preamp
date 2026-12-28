@@ -14,7 +14,7 @@ config:
   collectorTokenEnabled: false  # set true + add PREAMP_COLLECTOR_TOKEN to secret
   listenbrainzEnabled: false    # set true + add PREAMP_LISTENBRAINZ_TOKEN to secret
   listenbrainzUser: ""          # optional: only forward plays of the user with this sign-in subject
-  admins: []                    # sign-in subjects (OIDC sub) who are always admins; empty: everyone is
+  superadmins: []               # sign-in subjects (OIDC sub) who decide who is an admin; empty: everyone does
   mergeUsers: ""                # "from=to,from=to" by subject: merge users at startup
 
 # -- UI + oauth2-proxy sidecar (set enabled: false to disable the management UI)

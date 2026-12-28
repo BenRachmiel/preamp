@@ -123,9 +123,9 @@ The library is shared. Credentials, stars, ratings, playlists, plays and listeni
 created the first time they sign in and is identified by the provider's permanent id (the OIDC `sub`), so a change of
 name loses nothing. Clients that sign in with a token or password use the user's name; API keys need no name.
 
-With `PREAMP_ADMINS` unset, everyone is an admin. Once it lists subjects, those are admins, and anyone new waits for
-one of them to approve their account. Admins scan the library, manage users (`/admin/users`) and can see and revoke
-anyone's credentials; listeners only use it. A credential can also be limited to record no plays, or to change no stars, ratings or playlists. See
+There are three tiers. `PREAMP_SUPERADMINS` lists the subjects of superadmins, who alone grant and remove the admin
+role; with it unset, everyone is one. With it set, anyone new waits for an admin to approve their account. Admins
+scan the library, manage listeners (`/admin/users`) and their credentials; listeners only use it. A credential can also be limited to record no plays, or to change no stars, ratings or playlists. See
 [docs/multi-user.md](docs/multi-user.md).
 
 ## Auth
@@ -172,7 +172,7 @@ Both mint, renew, and revoke credentials scoped per authenticated user.
 | `PREAMP_LISTENBRAINZ_TOKEN` | -- | ListenBrainz user token; enables scrobble forwarding |
 | `PREAMP_LISTENBRAINZ_USER` | -- | Only forward the plays of this sign-in subject (default: everyone) |
 | `PREAMP_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API base URL |
-| `PREAMP_ADMINS` | -- | Sign-in subjects, comma-separated, who are always admins (chart: `config.admins`) |
+| `PREAMP_SUPERADMINS` | -- | Sign-in subjects, comma-separated, of those who decide who is an admin (chart: `config.superadmins`) |
 | `PREAMP_MERGE_USERS` | -- | `from=to` by subject: move one user's data to another at startup (chart: `config.mergeUsers`) |
 
 ### ListenBrainz scrobbling

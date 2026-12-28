@@ -76,8 +76,8 @@ spec:
                   name: {{ include "preamp.secretName" . }}
                   key: PREAMP_COLLECTOR_TOKEN
             {{- end }}
-            {{- with .Values.config.admins }}
-            - name: PREAMP_ADMINS
+            {{- with .Values.config.superadmins }}
+            - name: PREAMP_SUPERADMINS
               value: {{ join "," . | quote }}
             {{- end }}
             {{- with .Values.config.mergeUsers }}

@@ -364,7 +364,7 @@ func TestCredentialLifetime(t *testing.T) {
 func TestDisablingEndsSessions(t *testing.T) {
 	srv, _ := testManageServer(t)
 	cookie := login(t, srv)
-	srv.cfg.Admins = []string{"someone-else"}
+	srv.cfg.Superadmins = []string{"someone-else"}
 	conn, put, err := srv.db.WriteConn()
 	if err != nil {
 		t.Fatal(err)

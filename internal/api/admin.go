@@ -210,27 +210,32 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 	return nil
 }
 
-// handleAdminDeleteCredential revokes one of the caller's credentials; an admin
-// may revoke anyone's.
+// handleAdminDeleteCredential revokes one of the caller's credentials, or one of
+// someone they manage.
 func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Request) error {
 	p := principalFrom(r)
 	id := r.PathValue("id")
+	notFound := &apiError{http.StatusNotFound, "credential not found"}
+
+	owner, err := s.db.UserBy("WHERE id = (SELECT user_id FROM credential WHERE id = ?)", id)
+	switch {
+	case errors.Is(err, db.ErrNoUser):
+		return notFound
+	case err != nil:
+		return err
+	case owner.ID != p.ID && !s.access().Manages(p.User, owner):
+		return notFound
+	}
 
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
 		return err
 	}
-
-	err = sqlitex.ExecuteTransient(conn,
-		`DELETE FROM credential WHERE id = ?1 AND (user_id = ?2 OR ?3)`,
-		&sqlitex.ExecOptions{Args: []any{id, p.ID, p.Admin}})
-	changed := conn.Changes()
+	err = sqlitex.ExecuteTransient(conn, `DELETE FROM credential WHERE id = ?`,
+		&sqlitex.ExecOptions{Args: []any{id}})
 	put()
 	if err != nil {
 		return err
-	}
-	if changed == 0 {
-		return &apiError{http.StatusNotFound, "credential not found"}
 	}
 
 	s.flushAPIKeyCache()

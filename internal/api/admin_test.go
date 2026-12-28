@@ -257,7 +257,7 @@ func TestAdminDeleteCredential(t *testing.T) {
 func TestAdminCrossUserProtection(t *testing.T) {
 	srv := testServer(t, testServerOpts{encryptionKey: testEncryptionKey})
 	// With no admins named everyone is one, so name someone else.
-	srv.cfg.Admins = []string{"boss"}
+	srv.cfg.Superadmins = []string{"boss"}
 	uid(t, srv, "alice")
 	uid(t, srv, "bob")
 

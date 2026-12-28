@@ -22,22 +22,22 @@ user(id, subject UNIQUE, name UNIQUE, email, status, role, created_at)
 ## Access
 
 - `status`: `pending`, `active` or `disabled`. Only active users can do anything besides learn their status.
-- `role`: `admin` or `listener`.
-- `PREAMP_ADMINS` lists subjects that are always active admins and cannot be changed from the UI. It is how
-  the first admin exists. Unset, everyone is an admin and nobody waits, as before users existed.
-- With it set, a new user is `pending` until an admin approves them on rig's Users page. At most 100 can wait.
-- Admins cannot change or remove themselves, so one is always left.
+- `role`: `admin` or `listener`, stored and set on rig's Users page.
+- **Superadmin** is not stored: `PREAMP_SUPERADMINS` lists the subjects. Nothing in the UI can demote, disable or
+  remove them. Unset, everyone is one and nobody waits, as before users existed.
+- With it set, a new user is `pending` until an admin approves them. At most 100 can wait.
 - **Disable** refuses their credentials and web requests at once (rig reuses an answer for 10 s) and keeps their
   data. **Remove** deletes it. Signing in again after removal makes a new pending account.
 
-| Action | Enforced by |
-|--------|-------------|
-| Rescan (`/admin/scan`, `startScan`), managing users, everyone's play history | preamp |
-| Editing, moving, deleting and uploading files; imports and the inbox; Discover changes | rig |
-| Own stars, ratings, plays, playlists and credentials | any active user, on their own data |
-| Seeing and revoking others' credentials (`/admin/credentials?scope=all`); never creating or renewing them | preamp |
+| | Listener | Admin | Superadmin |
+|---|---|---|---|
+| Play, and keep own stars, ratings, playlists and credentials | yes | yes | yes |
+| Change the library, scan, imports, Discover (rig; preamp for scans) | | yes | yes |
+| Approve, disable and remove listeners; see all credentials; revoke listeners' | | yes | yes |
+| Grant and remove admin; manage admins and their credentials | | | yes |
 
-preamp never sees rig's file changes (its music volume is read-only), so rig enforces those, using
+Nobody changes their own account, nobody creates or renews another's credential, and everyone's play history is
+for admins. preamp never sees rig's file changes (its music volume is read-only), so rig enforces those, using
 `/admin/whoami`. No answer means no access.
 
 ## rig acts for the signed-in user
@@ -82,7 +82,7 @@ The same person signing in through two connectors is two users; there is no acco
 
 **Back up the database first.** The schema change is not reversible: an older preamp cannot read it.
 
-Check that the subject in `PREAMP_ADMINS` is right before deploying (it is the value the old database files your
+Check that the subject in `PREAMP_SUPERADMINS` is right before deploying (it is the value the old database files your
 web credentials under). If it is wrong, you sign in as a pending user: take the subject from preamp's log and
 fix the setting.
 

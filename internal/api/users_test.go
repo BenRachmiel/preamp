@@ -10,11 +10,11 @@ import (
 	"zombiezen.com/go/sqlite"
 )
 
-// multiUser is a server with one admin from configuration, "boss".
+// multiUser is a server with one superadmin, "boss".
 func multiUser(t *testing.T) *Server {
 	t.Helper()
 	srv := testServer(t, testServerOpts{collectorToken: "collector"})
-	srv.cfg.Admins = []string{"boss"}
+	srv.cfg.Superadmins = []string{"boss"}
 	seedData(t, srv)
 	return srv
 }
@@ -88,15 +88,25 @@ func TestAdminManagesUsers(t *testing.T) {
 	internal(t, srv, "GET", "/admin/whoami", "other", "")
 	boss, other := userNamed(t, srv, "boss"), userNamed(t, srv, "other")
 
-	wantStatus(t, internal(t, srv, "PATCH", "/admin/users/"+boss, "boss", `{"status":"disabled"}`), http.StatusConflict)
+	wantStatus(t, internal(t, srv, "PATCH", "/admin/users/"+boss, "boss", `{"status":"disabled"}`), http.StatusForbidden)
 	wantStatus(t, internal(t, srv, "PATCH", "/admin/users/"+other, "boss", `{"role":"owner"}`), http.StatusBadRequest)
 	wantStatus(t, internal(t, srv, "PATCH", "/admin/users/nobody", "boss", `{}`), http.StatusNotFound)
 	wantStatus(t, internal(t, srv, "PATCH", "/admin/users/"+other, "boss", `{"status":"active","role":"admin"}`), http.StatusOK)
 
-	// A second admin can do what the first can, except touch them or themselves.
-	wantStatus(t, internal(t, srv, "GET", "/admin/users", "other", ""), http.StatusOK)
-	wantStatus(t, internal(t, srv, "DELETE", "/admin/users/"+boss, "other", ""), http.StatusConflict)
-	wantStatus(t, internal(t, srv, "DELETE", "/admin/users/"+other, "other", ""), http.StatusConflict)
+	// An admin manages listeners, but not the superadmin, other admins or
+	// themselves, and grants no admin.
+	internal(t, srv, "GET", "/admin/whoami", "peer", "")
+	internal(t, srv, "GET", "/admin/whoami", "new", "")
+	peer, listener := userNamed(t, srv, "peer"), userNamed(t, srv, "new")
+	wantStatus(t, internal(t, srv, "PATCH", "/admin/users/"+peer, "boss", `{"status":"active","role":"admin"}`), http.StatusOK)
+	for _, id := range []string{boss, peer, other} {
+		wantStatus(t, internal(t, srv, "PATCH", "/admin/users/"+id, "other", `{"status":"disabled"}`), http.StatusForbidden)
+		wantStatus(t, internal(t, srv, "DELETE", "/admin/users/"+id, "other", ""), http.StatusForbidden)
+	}
+	wantStatus(t, internal(t, srv, "PATCH", "/admin/users/"+listener, "other", `{"role":"admin"}`), http.StatusForbidden)
+	// Sending the role they already have, as approval does, is no change to it.
+	wantStatus(t, internal(t, srv, "PATCH", "/admin/users/"+listener, "other", `{"status":"active","role":"listener"}`), http.StatusOK)
+	wantStatus(t, internal(t, srv, "PATCH", "/admin/users/"+peer, "boss", `{"role":"listener"}`), http.StatusOK)
 	wantStatus(t, internal(t, srv, "DELETE", "/admin/users/"+other, "boss", ""), http.StatusNoContent)
 }
 
@@ -193,7 +203,7 @@ func playlistID(t *testing.T, srv *Server) string {
 	return ids[0]
 }
 
-func TestAdminSeesAndRevokesEveryonesCredentials(t *testing.T) {
+func TestAdminSeesAndRevokesCredentialsBelowThem(t *testing.T) {
 	srv := multiUser(t)
 	theirs := seedCredential(t, srv, "grace", "gracepassword", false)
 	mine := seedCredential(t, srv, "ada", "adapassword", false)
@@ -212,5 +222,11 @@ func TestAdminSeesAndRevokesEveryonesCredentials(t *testing.T) {
 	wantStatus(t, internal(t, srv, "DELETE", "/admin/credentials/"+theirs, "ada", ""), http.StatusNotFound)
 	// Renewing would extend someone's access for them.
 	wantStatus(t, internal(t, srv, "POST", "/admin/credentials/"+mine+"/renew", "boss", ""), http.StatusNotFound)
+	// An admin revokes listeners' keys, not a superadmin's or another admin's.
+	bosses := seedCredential(t, srv, "boss", "bosspassword", false)
+	execSQL(t, srv, "UPDATE user SET role = 'admin' WHERE subject = 'ada'")
+	wantStatus(t, internal(t, srv, "DELETE", "/admin/credentials/"+bosses, "ada", ""), http.StatusNotFound)
+	execSQL(t, srv, "UPDATE user SET role = 'admin' WHERE subject = 'grace'")
+	wantStatus(t, internal(t, srv, "DELETE", "/admin/credentials/"+theirs, "ada", ""), http.StatusNotFound)
 	wantStatus(t, internal(t, srv, "DELETE", "/admin/credentials/"+theirs, "boss", ""), http.StatusNoContent)
 }

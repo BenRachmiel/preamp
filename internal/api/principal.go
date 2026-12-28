@@ -21,7 +21,7 @@ type contextKey string
 
 const principalKey contextKey = "principal"
 
-func (s *Server) access() db.Access { return db.Access{Admins: s.cfg.Admins} }
+func (s *Server) access() db.Access { return db.Access{Superadmins: s.cfg.Superadmins} }
 
 func (s *Server) newPrincipal(u db.User) *principal {
 	return &principal{User: u, Admin: s.access().Admin(u)}

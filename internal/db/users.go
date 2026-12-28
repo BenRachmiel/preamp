@@ -34,17 +34,27 @@ type User struct {
 	ID, Subject, Name, Email, Status, Role, CreatedAt string
 }
 
-// Access is the rule for who may do what. Admins lists subjects that are always
-// active admins. With none listed, everyone is one.
-type Access struct{ Admins []string }
+// Access is the rule for who may do what, in three tiers. Superadmins lists the
+// subjects that decide who is an admin; admins approve and manage the listeners.
+// With no superadmin listed, everyone is one.
+type Access struct{ Superadmins []string }
 
-// Listed reports whether configuration makes u an admin, which nothing can undo.
-func (a Access) Listed(u User) bool { return slices.Contains(a.Admins, u.Subject) }
+// Listed reports whether configuration makes u a superadmin, which nothing can undo.
+func (a Access) Listed(u User) bool { return slices.Contains(a.Superadmins, u.Subject) }
+
+func (a Access) Superadmin(u User) bool { return len(a.Superadmins) == 0 || a.Listed(u) }
 
 func (a Access) Active(u User) bool { return a.Listed(u) || u.Status == StatusActive }
 
 func (a Access) Admin(u User) bool {
-	return a.Active(u) && (len(a.Admins) == 0 || a.Listed(u) || u.Role == RoleAdmin)
+	return a.Active(u) && (a.Superadmin(u) || u.Role == RoleAdmin)
+}
+
+// Manages reports whether by may change u's account or revoke their credentials:
+// an admin those of listeners, a superadmin those of anyone but superadmins.
+// Nobody manages themselves, so no one can lock themselves out.
+func (a Access) Manages(by, u User) bool {
+	return by.ID != u.ID && a.Admin(by) && !a.Listed(u) && (a.Superadmin(by) || u.Role != RoleAdmin)
 }
 
 const userSelect = "SELECT id, subject, name, email, status, role, created_at FROM user "
@@ -114,7 +124,7 @@ func saveUser(conn *sqlite.Conn, subject, name, email string, access Access) (u 
 	switch {
 	case errors.Is(err, ErrNoUser):
 		status := StatusActive
-		if len(access.Admins) > 0 && !slices.Contains(access.Admins, subject) {
+		if len(access.Superadmins) > 0 && !slices.Contains(access.Superadmins, subject) {
 			status = StatusPending
 			pending, err := Users(conn, "WHERE status = ?", StatusPending)
 			if err != nil {
@@ -135,7 +145,7 @@ func saveUser(conn *sqlite.Conn, subject, name, email string, access Access) (u 
 			id, subject, name, email, status, RoleListener); err != nil {
 			return User{}, err
 		}
-		// The subject is what PREAMP_ADMINS takes, and this is where to find it.
+		// The subject is what PREAMP_SUPERADMINS takes, and this is where to find it.
 		slog.Info("new user", "name", name, "subject", subject, "status", status)
 		return OneUser(conn, "WHERE id = ?", id)
 	case err != nil:

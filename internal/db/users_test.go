@@ -67,7 +67,7 @@ func TestSignInWithoutAdminsIsOpen(t *testing.T) {
 
 func TestSignInWaitsForApproval(t *testing.T) {
 	database := testDB(t)
-	access := Access{Admins: []string{"boss"}}
+	access := Access{Superadmins: []string{"boss"}}
 
 	boss := signIn(t, database, "boss", "ada", access)
 	if !access.Admin(boss) {
@@ -105,7 +105,7 @@ func TestSignInFollowsNamesWithoutSharingThem(t *testing.T) {
 
 func TestPendingAccountsAreBounded(t *testing.T) {
 	database := testDB(t)
-	access := Access{Admins: []string{"boss"}}
+	access := Access{Superadmins: []string{"boss"}}
 	for i := range maxPendingUsers {
 		signIn(t, database, fmt.Sprint(i), "", access)
 	}
