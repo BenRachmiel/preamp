@@ -56,7 +56,7 @@ export function App() {
 
   return (
     <Layout username={username} admin={admin}>
-      {page === "/library" ? <LibraryPage /> : page === "/users" && admin ? <UsersPage /> : <CredentialsPage />}
+      {page === "/library" ? <LibraryPage admin={admin} /> : page === "/users" && admin ? <UsersPage /> : <CredentialsPage />}
     </Layout>
   )
 }

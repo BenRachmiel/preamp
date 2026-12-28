@@ -107,6 +107,8 @@ func (s *ManageServer) routes() {
 	s.mux.HandleFunc("POST /manage/credentials", s.requireSession(s.handleMintCredential))
 	s.mux.HandleFunc("POST /manage/credentials/{id}/renew", s.requireSession(s.handleRenewCredential))
 	s.mux.HandleFunc("DELETE /manage/credentials/{id}", s.requireSession(s.handleRevokeCredential))
+	s.mux.HandleFunc("POST /manage/users/{id}", s.requireSession(s.handleUpdateUser))
+	s.mux.HandleFunc("DELETE /manage/users/{id}", s.requireSession(s.handleDeleteUser))
 }
 
 func (s *ManageServer) redirectToDashboard(w http.ResponseWriter, r *http.Request) {
@@ -198,6 +200,8 @@ type credentialView struct {
 	ID         string
 	ClientName string
 	LegacyAuth bool
+	NoHistory  bool
+	ReadOnly   bool
 	CreatedAt  string
 	ExpiresAt  string
 	Expired    bool
@@ -212,8 +216,16 @@ func (s *ManageServer) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	users, err := s.listUsers(sess.UserID)
+	if err != nil {
+		s.log.Error("listing users", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
 	data := map[string]any{
 		"Credentials": creds,
+		"Users":       users,
 	}
 	s.render(w, "dashboard", data)
 }
@@ -259,9 +271,10 @@ func (s *ManageServer) handleMintCredential(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`INSERT INTO credential (id, user_id, hashed_api_key, encrypted_password, client_name, legacy_auth, expires_at, api_key_digest)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		&sqlitex.ExecOptions{Args: []any{id, sess.UserID, hashed, encrypted, clientName, legacyFlag, expiresAt, auth.KeyDigest(secret)}})
+		`INSERT INTO credential (id, user_id, hashed_api_key, encrypted_password, client_name, legacy_auth, expires_at, api_key_digest, no_history, read_only)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		&sqlitex.ExecOptions{Args: []any{id, sess.UserID, hashed, encrypted, clientName, legacyFlag, expiresAt, auth.KeyDigest(secret),
+			r.FormValue("no_history") == "1", r.FormValue("read_only") == "1"}})
 	put()
 	if err != nil {
 		s.log.Error("insert credential", "err", err)
@@ -334,8 +347,9 @@ func (s *ManageServer) handleRevokeCredential(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusOK)
 }
 
-// scanCredentialView maps a row from the standard 5-column credential SELECT
-// (id, client_name, legacy_auth, created_at, expires_at) into a view struct.
+const credentialSelect = "SELECT id, client_name, legacy_auth, created_at, expires_at, no_history, read_only FROM credential "
+
+// scanCredentialView maps a row of credentialSelect into a view struct.
 func scanCredentialView(stmt *sqlite.Stmt) credentialView {
 	expiresAt := stmt.ColumnText(4)
 	expired := false
@@ -349,6 +363,8 @@ func scanCredentialView(stmt *sqlite.Stmt) credentialView {
 		ID:         stmt.ColumnText(0),
 		ClientName: stmt.ColumnText(1),
 		LegacyAuth: stmt.ColumnInt(2) == 1,
+		NoHistory:  stmt.ColumnInt(5) == 1,
+		ReadOnly:   stmt.ColumnInt(6) == 1,
 		CreatedAt:  stmt.ColumnText(3),
 		ExpiresAt:  expiresAt,
 		Expired:    expired,
@@ -364,8 +380,7 @@ func (s *ManageServer) listCredentials(userID int64) ([]credentialView, error) {
 
 	var creds []credentialView
 	err = sqlitex.ExecuteTransient(conn,
-		`SELECT id, client_name, legacy_auth, created_at, expires_at
-		 FROM credential WHERE user_id = ? ORDER BY created_at DESC`,
+		credentialSelect+`WHERE user_id = ? ORDER BY created_at DESC`,
 		&sqlitex.ExecOptions{
 			Args: []any{userID},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
@@ -391,8 +406,7 @@ func (s *ManageServer) getCredential(id string, userID int64) (*credentialView, 
 
 	var cred *credentialView
 	err = sqlitex.ExecuteTransient(conn,
-		`SELECT id, client_name, legacy_auth, created_at, expires_at
-		 FROM credential WHERE id = ? AND user_id = ?`,
+		credentialSelect+`WHERE id = ? AND user_id = ?`,
 		&sqlitex.ExecOptions{
 			Args: []any{id, userID},
 			ResultFunc: func(stmt *sqlite.Stmt) error {

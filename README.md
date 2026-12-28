@@ -6,6 +6,8 @@
 
 **A minimal Subsonic server for your own music, with real single sign-on.**
 
+**Work in progress.** It is deployed and in use, but not in its final state.
+
 [![CI](https://github.com/BenRachmiel/preamp/actions/workflows/ci.yaml/badge.svg)](https://github.com/BenRachmiel/preamp/actions/workflows/ci.yaml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 
@@ -59,8 +61,11 @@ Outside `PREAMP_NO_AUTH`, preamp starts only if you say who is in charge: `PREAM
 
 ```bash
 echo "admin:yourpassword" > admin-secret
-docker compose up --build
+MUSIC_DIR=/path/to/music docker compose up --build
 ```
+
+Sign in at `http://localhost:4533/manage/` to mint a login for your player. Change the example
+`PREAMP_ENCRYPTION_KEY` in `docker-compose.yml` before you keep anything in it.
 
 Or use the published image:
 
@@ -74,7 +79,30 @@ docker pull ghcr.io/benrachmiel/preamp/images/preamp-core:latest
 helm install preamp chart/preamp/ -f my-values.yaml
 ```
 
-Set `config.superadmins`, or `config.open: true`, in your values.
+The smallest values file that brings up the web UI behind your OIDC provider:
+
+```yaml
+config:
+  superadmins: ["your-oidc-sub"]   # or: open: true
+ui:
+  oauthProxy:
+    issuerURL: https://auth.example.com
+    clientID: preamp
+    extraArgs: ["--email-domain=*"]  # oauth2-proxy needs to be told whom to let in
+secrets:
+  encryptionKey: ""      # openssl rand -hex 32
+  oidcClientSecret: ""
+  oauthCookieSecret: ""  # openssl rand -hex 16
+ingress:
+  enabled: true
+  host: preamp.example.com
+persistence:
+  music:
+    existingClaim: my-music
+```
+
+Register `https://preamp.example.com/oauth2/callback` with the provider. To find your subject, start with any value,
+sign in, and copy it from the `new user` line in the log.
 
 Chart includes deployment, service, ingress, HTTPRoute (Gateway API), secrets, PVCs, and optional oauth2-proxy sidecar.
 
@@ -141,7 +169,7 @@ A user is identified by their sign-in **subject**: the OIDC `sub`, or the login 
 `PREAMP_SUPERADMINS` and restart.
 
 Clients that sign in with a token or password use the user's name as the username; API keys need none. A credential
-can also record no plays, or change no stars, ratings or playlists (set through the admin API or Rig).
+can also record no plays, or change no stars, ratings or playlists.
 
 Upgrading from a single-user release changes the database for good, so back it up first and read
 [Upgrading](docs/multi-user.md#upgrading). The rest of the design is in [docs/multi-user.md](docs/multi-user.md).
@@ -165,11 +193,11 @@ Two options for credential lifecycle management:
 | Mode | Stack | Auth |
 |------|-------|------|
 | Built-in | Go templates + HTMX at `/manage/` | OIDC or file-secret |
-| SPA | Preact container + oauth2-proxy sidecar | OIDC via oauth2-proxy |
+| SPA (`ui/`) | Preact container + oauth2-proxy sidecar (Helm) | OIDC via oauth2-proxy |
 
-Both mint, renew, and revoke credentials scoped per authenticated user. Only the SPA has a Users tab, where admins
-approve, disable and remove accounts; the admin role is granted through the admin API or Rig. With just `/manage`,
-there is no way to approve anyone there: run with `PREAMP_OPEN=1`, or use the admin API.
+Both mint, renew and revoke your own credentials, including ones that record no plays or are read-only. Admins also get
+a list of users there, to approve, disable and remove accounts; superadmins can grant and remove the admin role.
+Seeing or revoking other people's credentials takes the admin API or [Rig](https://github.com/BenRachmiel/rig).
 
 ## Configuration
 

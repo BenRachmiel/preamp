@@ -135,7 +135,7 @@ spec:
             runAsNonRoot: true
           ports:
             - name: ui-http
-              containerPort: 80
+              containerPort: 8080
               protocol: TCP
           env:
             - name: PREAMP_NO_AUTH
@@ -159,7 +159,7 @@ spec:
               containerPort: 4180
               protocol: TCP
           args:
-            - --upstream=http://localhost:80
+            - --upstream=http://localhost:8080
             - --http-address=0.0.0.0:4180
             - --provider={{ .Values.ui.oauthProxy.provider }}
             - --oidc-issuer-url={{ required "ui.oauthProxy.issuerURL is required when ui.enabled" .Values.ui.oauthProxy.issuerURL }}

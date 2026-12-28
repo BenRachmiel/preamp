@@ -1,3 +1,5 @@
+# preamp with its built-in UI at http://localhost:4533/manage/. The separate UI in ui/ needs
+# oauth2-proxy in front of it; the Helm chart sets that up.
 services:
   preamp:
     build: .
@@ -24,21 +26,11 @@ services:
       # PREAMP_OIDC_CLIENT_SECRET: ""
       # PREAMP_OIDC_REDIRECT_URI: "http://localhost:4533/manage/callback"
     volumes:
-      - /home/bbr/okd-pvc-backups/navidrome/music:/music:ro
+      - ${MUSIC_DIR:-./music}:/music:ro
       - preamp-data:/data
     secrets:
       - admin-secret
     restart: unless-stopped
-
-  preamp-ui:
-    build: ./ui
-    ports:
-      - "8080:80"
-    environment:
-      PREAMP_NO_AUTH: "true"
-      PREAMP_DEV_USERNAME: "ben"
-    depends_on:
-      - preamp
 
 secrets:
   admin-secret:

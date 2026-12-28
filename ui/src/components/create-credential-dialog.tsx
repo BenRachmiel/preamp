@@ -36,6 +36,8 @@ export function CreateCredentialDialog({ dialogRef }: Props) {
       result.value = await createCredential({
         client_name: data.get("client_name") as string,
         legacy_auth: data.has("legacy_auth"),
+        no_history: data.has("no_history"),
+        read_only: data.has("read_only"),
         ttl: data.get("ttl") as string,
       })
     } catch (err: any) {
@@ -106,6 +108,16 @@ export function CreateCredentialDialog({ dialogRef }: Props) {
               <p class="text-xs text-muted-foreground">Enable for clients using password auth (most clients)</p>
             </div>
             <input id="legacy_auth" name="legacy_auth" type="checkbox" checked />
+          </div>
+
+          <div class="flex items-center justify-between">
+            <label class="text-sm font-medium" for="no_history">Record no plays</label>
+            <input id="no_history" name="no_history" type="checkbox" />
+          </div>
+
+          <div class="flex items-center justify-between">
+            <label class="text-sm font-medium" for="read_only">No changes to stars or playlists</label>
+            <input id="read_only" name="read_only" type="checkbox" />
           </div>
 
           <div class="flex flex-col gap-2">

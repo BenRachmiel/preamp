@@ -47,14 +47,19 @@ export function UsersPage() {
                 </td>
                 <td class="text-right">
                   {!u.locked && (
-                    <div class="inline-flex gap-2">
+                    <div class="inline-flex flex-wrap justify-end gap-2">
                       {u.status === "active" ? (
-                        <button type="button" onClick={() => run(adminApi.updateUser(u.id, "disabled"))} class="btn btn-secondary btn-sm">
+                        <button type="button" onClick={() => run(adminApi.updateUser(u.id, { status: "disabled" }))} class="btn btn-secondary btn-sm">
                           Disable
                         </button>
                       ) : (
-                        <button type="button" onClick={() => run(adminApi.updateUser(u.id, "active"))} class="btn btn-primary btn-sm">
+                        <button type="button" onClick={() => run(adminApi.updateUser(u.id, { status: "active" }))} class="btn btn-primary btn-sm">
                           {u.status === "pending" ? "Approve" : "Enable"}
+                        </button>
+                      )}
+                      {!u.roleLocked && (
+                        <button type="button" onClick={() => run(adminApi.updateUser(u.id, { role: u.role === "admin" ? "listener" : "admin" }))} class="btn btn-secondary btn-sm">
+                          {u.role === "admin" ? "Remove admin" : "Make admin"}
                         </button>
                       )}
                       <button type="button" onClick={() => remove(u)} class="btn btn-ghost-danger btn-sm">

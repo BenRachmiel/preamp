@@ -22,10 +22,20 @@ export interface Credential {
   username: string
   client_name: string
   legacy_auth: boolean
+  no_history: boolean
+  read_only: boolean
   created_at: string
   expires_at: string
   expired: boolean
   secret?: string
+}
+
+export interface NewCredential {
+  client_name: string
+  legacy_auth: boolean
+  no_history: boolean
+  read_only: boolean
+  ttl: string
 }
 
 export interface Me {
@@ -41,6 +51,8 @@ export interface User {
   status: Me["status"]
   role: "admin" | "listener"
   superadmin: boolean
+  /** Only a superadmin grants and removes admin. */
+  roleLocked: boolean
   /** Not yours to change: yourself, a superadmin, or another admin unless you are one. */
   locked: boolean
 }
@@ -66,15 +78,15 @@ export interface ScanStatus {
 export const adminApi = {
   whoami: () => api<Me>("/admin/whoami"),
   listUsers: () => api<User[]>("/admin/users"),
-  updateUser: (id: string, status: User["status"]) =>
+  updateUser: (id: string, change: Partial<Pick<User, "status" | "role">>) =>
     api<User>(`/admin/users/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(change),
     }),
   deleteUser: (id: string) => api<null>(`/admin/users/${id}`, { method: "DELETE" }),
   listCredentials: () => api<Credential[]>("/admin/credentials"),
-  createCredential: (body: { client_name: string; legacy_auth: boolean; ttl: string }) =>
+  createCredential: (body: NewCredential) =>
     api<Credential>("/admin/credentials", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
