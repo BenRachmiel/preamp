@@ -72,9 +72,9 @@ func TestAdminWhoami(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
 	}
-	resp := decodeJSON[map[string]string](t, w)
-	if resp["username"] != "alice" {
-		t.Errorf("username = %q, want alice", resp["username"])
+	resp := decodeJSON[whoami](t, w)
+	if resp.Username != "alice" {
+		t.Errorf("username = %q, want alice", resp.Username)
 	}
 }
 
@@ -85,9 +85,9 @@ func TestAdminNoAuthModeDefaultUsername(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
 	}
-	resp := decodeJSON[map[string]string](t, w)
-	if resp["username"] != "dev" {
-		t.Errorf("username = %q, want dev", resp["username"])
+	resp := decodeJSON[whoami](t, w)
+	if resp.Username != "dev" {
+		t.Errorf("username = %q, want dev", resp.Username)
 	}
 }
 
@@ -296,9 +296,9 @@ func TestAdminXForwardedUserHeader(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
 	}
-	resp := decodeJSON[map[string]string](t, w)
-	if resp["username"] != "charlie" {
-		t.Errorf("username = %q, want charlie", resp["username"])
+	resp := decodeJSON[whoami](t, w)
+	if resp.Username != "charlie" {
+		t.Errorf("username = %q, want charlie", resp.Username)
 	}
 }
 

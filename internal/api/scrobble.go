@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Server) handleScrobble(r *http.Request) (_ *SubsonicResponse, err error) {
-	username, err := requireUsername(r)
+	p, err := requireUser(r)
 	if err != nil {
 		return nil, err
 	}
@@ -26,7 +26,7 @@ func (s *Server) handleScrobble(r *http.Request) (_ *SubsonicResponse, err error
 
 	// submission=false is a now-playing notification, not a play. The spec
 	// defaults submission to true.
-	if r.Form.Get("submission") == "false" {
+	if r.Form.Get("submission") == "false" || p.NoHistory {
 		return ok(), nil
 	}
 
@@ -56,13 +56,13 @@ func (s *Server) handleScrobble(r *http.Request) (_ *SubsonicResponse, err error
 		err := sqlitex.ExecuteTransient(conn,
 			`INSERT INTO play_history (id, song_id, user_id, played_at)
 			 SELECT ?, id, ?, ? FROM song WHERE id = ?`,
-			&sqlitex.ExecOptions{Args: []any{db.NewID(), username, playedAt, songID}})
+			&sqlitex.ExecOptions{Args: []any{db.NewID(), p.ID, playedAt, songID}})
 		if err != nil {
 			return nil, err
 		}
 		if conn.Changes() == 0 {
 			// Deleted since it was played. The other plays still count.
-			s.log.Warn("play of an unknown song", "song", songID, "user", username)
+			s.log.Warn("play of an unknown song", "song", songID, "user", p.Name)
 			continue
 		}
 		recorded++

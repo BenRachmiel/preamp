@@ -8,6 +8,7 @@ package manage
 import (
 	"crypto/rand"
 	"embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -115,8 +116,20 @@ func (s *ManageServer) redirectToDashboard(w http.ResponseWriter, r *http.Reques
 // requireSession wraps a handler to enforce an authenticated session.
 func (s *ManageServer) requireSession(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.sessions.Get(r); !ok {
+		sess, ok := s.sessions.Get(r)
+		if !ok {
 			http.Redirect(w, r, "/manage/login", http.StatusFound)
+			return
+		}
+		// Disabling or removing a user ends their sessions.
+		u, err := s.db.UserBy("WHERE id = ?", sess.UserID)
+		if errors.Is(err, db.ErrNoUser) || (err == nil && !s.access().Active(u)) {
+			s.sessions.Delete(sess.ID)
+			http.Error(w, "account is not active", http.StatusForbidden)
+			return
+		} else if err != nil {
+			s.log.Error("loading user", "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
 		next(w, r)
@@ -128,28 +141,40 @@ func (s *ManageServer) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *ManageServer) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
-	username, err := s.auth.CallbackHandler(w, r)
+	who, err := s.auth.CallbackHandler(w, r)
 	if err != nil {
 		s.log.Warn("login failed", "err", err)
 		w.WriteHeader(http.StatusUnauthorized)
 		s.renderLogin(w, "Invalid username or password")
 		return
 	}
-
-	_, cookie := s.sessions.Create(username)
-	http.SetCookie(w, cookie)
-	http.Redirect(w, r, "/manage/", http.StatusFound)
+	s.startSession(w, r, who)
 }
 
 func (s *ManageServer) handleCallback(w http.ResponseWriter, r *http.Request) {
-	username, err := s.auth.CallbackHandler(w, r)
+	who, err := s.auth.CallbackHandler(w, r)
 	if err != nil {
 		s.log.Error("OIDC callback failed", "err", err)
 		http.Error(w, "authentication failed", http.StatusUnauthorized)
 		return
 	}
+	s.startSession(w, r, who)
+}
 
-	_, cookie := s.sessions.Create(username)
+func (s *ManageServer) access() db.Access { return db.Access{Admins: s.cfg.Admins} }
+
+func (s *ManageServer) startSession(w http.ResponseWriter, r *http.Request, who Identity) {
+	u, err := s.db.SignIn(who.Subject, who.Name, who.Email, s.access())
+	if err != nil {
+		s.log.Error("signing in", "err", err)
+		http.Error(w, "could not sign in", http.StatusInternalServerError)
+		return
+	}
+	if !s.access().Active(u) {
+		http.Error(w, "account is "+u.Status, http.StatusForbidden)
+		return
+	}
+	_, cookie := s.sessions.Create(u.ID, u.Name)
 	http.SetCookie(w, cookie)
 	http.Redirect(w, r, "/manage/", http.StatusFound)
 }
@@ -180,7 +205,7 @@ type credentialView struct {
 
 func (s *ManageServer) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	sess, _ := s.sessions.Get(r)
-	creds, err := s.listCredentials(sess.Username)
+	creds, err := s.listCredentials(sess.UserID)
 	if err != nil {
 		s.log.Error("listing credentials", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -234,9 +259,9 @@ func (s *ManageServer) handleMintCredential(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`INSERT INTO credential (id, username, hashed_api_key, encrypted_password, client_name, legacy_auth, expires_at, api_key_digest)
+		`INSERT INTO credential (id, user_id, hashed_api_key, encrypted_password, client_name, legacy_auth, expires_at, api_key_digest)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		&sqlitex.ExecOptions{Args: []any{id, sess.Username, hashed, encrypted, clientName, legacyFlag, expiresAt, auth.KeyDigest(secret)}})
+		&sqlitex.ExecOptions{Args: []any{id, sess.UserID, hashed, encrypted, clientName, legacyFlag, expiresAt, auth.KeyDigest(secret)}})
 	put()
 	if err != nil {
 		s.log.Error("insert credential", "err", err)
@@ -266,8 +291,8 @@ func (s *ManageServer) handleRenewCredential(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`UPDATE credential SET expires_at = IIF(expires_at IS NULL, NULL, ?) WHERE id = ? AND username = ?`,
-		&sqlitex.ExecOptions{Args: []any{newExpiry, id, sess.Username}})
+		`UPDATE credential SET expires_at = IIF(expires_at IS NULL, NULL, ?) WHERE id = ? AND user_id = ?`,
+		&sqlitex.ExecOptions{Args: []any{newExpiry, id, sess.UserID}})
 	put()
 	if err != nil {
 		s.log.Error("renew credential", "err", err)
@@ -276,7 +301,7 @@ func (s *ManageServer) handleRenewCredential(w http.ResponseWriter, r *http.Requ
 	}
 
 	// Return the updated row.
-	cred, err := s.getCredential(id, sess.Username)
+	cred, err := s.getCredential(id, sess.UserID)
 	if err != nil {
 		s.log.Error("get credential after renew", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -296,8 +321,8 @@ func (s *ManageServer) handleRevokeCredential(w http.ResponseWriter, r *http.Req
 		return
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`DELETE FROM credential WHERE id = ? AND username = ?`,
-		&sqlitex.ExecOptions{Args: []any{id, sess.Username}})
+		`DELETE FROM credential WHERE id = ? AND user_id = ?`,
+		&sqlitex.ExecOptions{Args: []any{id, sess.UserID}})
 	put()
 	if err != nil {
 		s.log.Error("revoke credential", "err", err)
@@ -330,7 +355,7 @@ func scanCredentialView(stmt *sqlite.Stmt) credentialView {
 	}
 }
 
-func (s *ManageServer) listCredentials(username string) ([]credentialView, error) {
+func (s *ManageServer) listCredentials(userID string) ([]credentialView, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
 		return nil, err
@@ -340,9 +365,9 @@ func (s *ManageServer) listCredentials(username string) ([]credentialView, error
 	var creds []credentialView
 	err = sqlitex.ExecuteTransient(conn,
 		`SELECT id, client_name, legacy_auth, created_at, expires_at
-		 FROM credential WHERE username = ? ORDER BY created_at DESC`,
+		 FROM credential WHERE user_id = ? ORDER BY created_at DESC`,
 		&sqlitex.ExecOptions{
-			Args: []any{username},
+			Args: []any{userID},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				creds = append(creds, scanCredentialView(stmt))
 				return nil
@@ -357,7 +382,7 @@ func (s *ManageServer) listCredentials(username string) ([]credentialView, error
 	return creds, nil
 }
 
-func (s *ManageServer) getCredential(id, username string) (*credentialView, error) {
+func (s *ManageServer) getCredential(id, userID string) (*credentialView, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
 		return nil, err
@@ -367,9 +392,9 @@ func (s *ManageServer) getCredential(id, username string) (*credentialView, erro
 	var cred *credentialView
 	err = sqlitex.ExecuteTransient(conn,
 		`SELECT id, client_name, legacy_auth, created_at, expires_at
-		 FROM credential WHERE id = ? AND username = ?`,
+		 FROM credential WHERE id = ? AND user_id = ?`,
 		&sqlitex.ExecOptions{
-			Args: []any{id, username},
+			Args: []any{id, userID},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				cv := scanCredentialView(stmt)
 				cred = &cv

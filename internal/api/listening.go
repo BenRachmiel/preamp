@@ -108,7 +108,7 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer put()
 
-	user := adminUsername(r)
+	user := userID(r)
 	today := dateOf(time.Now().In(loc))
 	start, bucket, ok, err := listeningStart(conn, user, rng, today, loc)
 	if err != nil {
@@ -237,7 +237,8 @@ func listeningStart(conn *sqlite.Conn, user, rng string, today time.Time, loc *t
 		return time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, time.UTC), "month", true, nil
 	}
 	var first string
-	err = sqlitex.ExecuteTransient(conn, `SELECT COALESCE(MIN(played_at), '') FROM play_history WHERE user_id = ? AND datetime(played_at) IS NOT NULL`,
+	err = sqlitex.ExecuteTransient(conn, `SELECT COALESCE(MIN(ph.played_at), '') FROM play_history ph JOIN song s ON s.id = ph.song_id
+		WHERE ph.user_id = ? AND datetime(ph.played_at) IS NOT NULL`,
 		&sqlitex.ExecOptions{Args: []any{user}, ResultFunc: func(st *sqlite.Stmt) error { first = st.ColumnText(0); return nil }})
 	if err != nil || first == "" {
 		return time.Time{}, "month", false, err

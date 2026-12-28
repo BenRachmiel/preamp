@@ -198,16 +198,16 @@ func TestLoadEncryptionKeyValid32Bytes(t *testing.T) {
 	}
 }
 
-func TestParseRenames(t *testing.T) {
-	got, err := parseRenames("rig=Alice, abc=Alice")
-	if want := []UserRename{{"rig", "Alice"}, {"abc", "Alice"}}; err != nil || !slices.Equal(got, want) {
+func TestParseMerges(t *testing.T) {
+	got, err := parseMerges("rig=Alice, abc=Alice")
+	if want := []UserMerge{{"rig", "Alice"}, {"abc", "Alice"}}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("got %v, %v; want %v", got, err, want)
 	}
-	if got, err := parseRenames(""); err != nil || got != nil {
+	if got, err := parseMerges(""); err != nil || got != nil {
 		t.Errorf("empty: got %v, %v", got, err)
 	}
 	for _, spec := range []string{"rig", "=a", "a=", "a=a", "a=b,b=c", "a=b,"} {
-		if _, err := parseRenames(spec); err == nil {
+		if _, err := parseMerges(spec); err == nil {
 			t.Errorf("%q should be rejected", spec)
 		}
 	}

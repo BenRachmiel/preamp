@@ -28,10 +28,12 @@ type Config struct {
 	// ListenBrainz scrobbling: plays recorded in play_history are forwarded when a token is set.
 	ListenBrainzToken string // PREAMP_LISTENBRAINZ_TOKEN: user token; empty disables forwarding
 	ListenBrainzURL   string // PREAMP_LISTENBRAINZ_URL (default https://api.listenbrainz.org)
-	ListenBrainzUser  string // PREAMP_LISTENBRAINZ_USER: only forward this Subsonic user's plays; empty = all
+	ListenBrainzUser  string // PREAMP_LISTENBRAINZ_USER: only forward the plays of this sign-in subject; empty = all
 
-	// PREAMP_RENAME_USERS ("old=new,old=new"): users whose data moves at startup.
-	RenameUsers []UserRename
+	// PREAMP_ADMINS ("subject,subject"): users who are always admins. None: everyone is.
+	Admins []string
+	// PREAMP_MERGE_USERS ("from=to,from=to", by subject): users to merge at startup.
+	MergeUsers []UserMerge
 
 	// Management UI auth — exactly one of OIDCIssuer or AdminSecretFile may be set.
 	OIDCIssuer       string // PREAMP_OIDC_ISSUER
@@ -97,8 +99,13 @@ func Load() (*Config, error) {
 	c.ListenBrainzURL = envOr("PREAMP_LISTENBRAINZ_URL", "https://api.listenbrainz.org")
 	c.ListenBrainzUser = envOr("PREAMP_LISTENBRAINZ_USER", "")
 
-	if c.RenameUsers, err = parseRenames(os.Getenv("PREAMP_RENAME_USERS")); err != nil {
-		return nil, fmt.Errorf("invalid PREAMP_RENAME_USERS: %w", err)
+	for _, subject := range strings.Split(os.Getenv("PREAMP_ADMINS"), ",") {
+		if subject = strings.TrimSpace(subject); subject != "" {
+			c.Admins = append(c.Admins, subject)
+		}
+	}
+	if c.MergeUsers, err = parseMerges(os.Getenv("PREAMP_MERGE_USERS")); err != nil {
+		return nil, fmt.Errorf("invalid PREAMP_MERGE_USERS: %w", err)
 	}
 
 	// Management UI config.
@@ -123,13 +130,13 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
-// UserRename moves one username's data to another.
-type UserRename struct{ From, To string }
+// UserMerge moves one user's data to another, each named by subject.
+type UserMerge struct{ From, To string }
 
-// parseRenames rejects a name that is both a source and a target, where the
+// parseMerges rejects a name that is both a source and a target, where the
 // result would depend on the order.
-func parseRenames(spec string) ([]UserRename, error) {
-	var renames []UserRename
+func parseMerges(spec string) ([]UserMerge, error) {
+	var merges []UserMerge
 	if spec == "" {
 		return nil, nil
 	}
@@ -140,14 +147,14 @@ func parseRenames(spec string) ([]UserRename, error) {
 			return nil, fmt.Errorf("%q is not old=new", pair)
 		}
 		sources[from] = true
-		renames = append(renames, UserRename{from, to})
+		merges = append(merges, UserMerge{from, to})
 	}
-	for _, r := range renames {
-		if sources[r.To] {
-			return nil, fmt.Errorf("%q is both renamed and renamed to", r.To)
+	for _, m := range merges {
+		if sources[m.To] {
+			return nil, fmt.Errorf("%q is both merged and merged into", m.To)
 		}
 	}
-	return renames, nil
+	return merges, nil
 }
 
 func envOr(key, fallback string) string {

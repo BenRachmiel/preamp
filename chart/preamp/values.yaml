@@ -13,8 +13,9 @@ config:
   credentialTTL: "168h"
   collectorTokenEnabled: false  # set true + add PREAMP_COLLECTOR_TOKEN to secret
   listenbrainzEnabled: false    # set true + add PREAMP_LISTENBRAINZ_TOKEN to secret
-  listenbrainzUser: ""          # optional: only forward this Subsonic user's plays
-  renameUsers: ""               # "old=new,old=new": move users' data at startup
+  listenbrainzUser: ""          # optional: only forward plays of the user with this sign-in subject
+  admins: []                    # sign-in subjects (OIDC sub) who are always admins; empty: everyone is
+  mergeUsers: ""                # "from=to,from=to" by subject: merge users at startup
 
 # -- UI + oauth2-proxy sidecar (set enabled: false to disable the management UI)
 ui:
@@ -65,7 +66,6 @@ networkPolicy:
   # Empty: none. Add collectors of /admin/playhistory here.
   adminClients:
     - rig
-    - gain-downloader
   # Also deny with a CiliumNetworkPolicy. Needed on Cilium clusters where another
   # policy already allows all in-cluster traffic.
   ciliumDeny: false

@@ -39,13 +39,13 @@ func main() {
 	defer database.Close()
 
 	// Before anything serves, so no request sees a half-moved user.
-	for _, r := range cfg.RenameUsers {
-		moved, err := database.RenameUser(r.From, r.To)
+	for _, m := range cfg.MergeUsers {
+		moved, err := database.MergeUsers(m.From, m.To)
 		if err != nil {
-			log.Error("renaming user", "from", r.From, "to", r.To, "err", err)
+			log.Error("merging users", "from", m.From, "to", m.To, "err", err)
 			os.Exit(1)
 		}
-		log.Info("renamed user", "from", r.From, "to", r.To, "rows", moved)
+		log.Info("merged users", "from", m.From, "to", m.To, "rows", moved)
 	}
 
 	if cfg.AuthDisabled {
@@ -178,6 +178,11 @@ func seedDevCredential(database *db.DB, cfg *config.Config) error {
 		return fmt.Errorf("hashing dev password: %w", err)
 	}
 
+	user, err := database.SignIn(cfg.DevUsername, cfg.DevUsername, "", db.Access{})
+	if err != nil {
+		return err
+	}
+
 	conn, put, err := database.WriteConn()
 	if err != nil {
 		return err
@@ -186,10 +191,10 @@ func seedDevCredential(database *db.DB, cfg *config.Config) error {
 
 	id := auth.DevCredentialPrefix + cfg.DevUsername
 	return sqlitex.ExecuteTransient(conn,
-		`INSERT INTO credential (id, username, hashed_api_key, encrypted_password, client_name, legacy_auth)
+		`INSERT INTO credential (id, user_id, hashed_api_key, encrypted_password, client_name, legacy_auth)
 		 VALUES (?, ?, ?, ?, 'dev', 1)
 		 ON CONFLICT(id) DO UPDATE SET
 		   hashed_api_key = excluded.hashed_api_key,
 		   encrypted_password = excluded.encrypted_password`,
-		&sqlitex.ExecOptions{Args: []any{id, cfg.DevUsername, hashed, encrypted}})
+		&sqlitex.ExecOptions{Args: []any{id, user.ID, hashed, encrypted}})
 }

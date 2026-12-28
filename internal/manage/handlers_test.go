@@ -187,7 +187,7 @@ func TestFullCRUDFlow(t *testing.T) {
 	}
 	var credID string
 	sqlitex.ExecuteTransient(conn,
-		`SELECT id FROM credential WHERE username = 'admin' AND client_name = 'TestClient'`,
+		`SELECT id FROM credential WHERE user_id = (SELECT id FROM user WHERE name = 'admin') AND client_name = 'TestClient'`,
 		&sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				credID = stmt.ColumnText(0)
@@ -243,13 +243,17 @@ func TestCrossUserBlocked(t *testing.T) {
 	cookie := login(t, srv)
 
 	// Insert a credential for a different user directly.
+	bob, err := srv.db.SignIn("bob", "bob", "", db.Access{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	conn, put, err := srv.db.WriteConn()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sqlitex.ExecuteTransient(conn,
-		`INSERT INTO credential (id, username, hashed_api_key, client_name) VALUES ('other-cred', 'bob', x'00', 'BobPhone')`,
-		nil)
+		`INSERT INTO credential (id, user_id, hashed_api_key, client_name) VALUES ('other-cred', ?, x'00', 'BobPhone')`,
+		&sqlitex.ExecOptions{Args: []any{bob.ID}})
 	put()
 
 	// Try to renew bob's credential as admin.
@@ -353,5 +357,29 @@ func TestCredentialLifetime(t *testing.T) {
 	do("POST", "/manage/credentials", url.Values{"client_name": {"Week"}, "ttl": {"168h"}})
 	if page := do("GET", "/manage/", nil).Body.String(); strings.Count(page, "/renew") != 1 {
 		t.Errorf("want one renew button:\n%s", page)
+	}
+}
+
+// A session outlives a sign-in, but not the account's right to be there.
+func TestDisablingEndsSessions(t *testing.T) {
+	srv, _ := testManageServer(t)
+	cookie := login(t, srv)
+	srv.cfg.Admins = []string{"someone-else"}
+	conn, put, err := srv.db.WriteConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = sqlitex.ExecuteTransient(conn, "UPDATE user SET status = 'disabled'", nil)
+	put()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest("GET", "/manage/", nil)
+	req.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", w.Code)
 	}
 }

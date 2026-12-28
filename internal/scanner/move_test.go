@@ -195,8 +195,12 @@ func TestScanMoveIsNotGuessed(t *testing.T) {
 		if got := songID(t, database, root, "Y/LP/1.mp3"); got == id {
 			t.Error("different audio took over the old song")
 		}
-		if got := query(t, database, "SELECT COUNT(*) FROM play_history"); got != "0" {
-			t.Errorf("plays = %s, want 0", got)
+		// The play is kept for the song that went missing, not handed to the new one.
+		if got := query(t, database, "SELECT song_id FROM play_history"); got != id {
+			t.Errorf("play is of %q, want %q", got, id)
+		}
+		if got := query(t, database, "SELECT COUNT(*) FROM missing_song WHERE id = ?", id); got != "1" {
+			t.Errorf("missing songs = %s, want 1", got)
 		}
 	})
 
@@ -342,5 +346,29 @@ func TestScanRequestedWhileRunningScansAgain(t *testing.T) {
 	}
 	if sc.Scanning() || sc.Count() != 3 {
 		t.Errorf("scanning = %v, count = %d", sc.Scanning(), sc.Count())
+	}
+}
+
+func TestScanSongThatComesBackKeepsItsHistory(t *testing.T) {
+	root := t.TempDir()
+	sc, database := setupScanner(t, root)
+	writeSong(t, root, "X/LP/1.mp3", "A", "X", "LP", audio("a"))
+	writeSong(t, root, "X/LP/2.mp3", "B", "X", "LP", audio("b"))
+	run(t, sc)
+	id := songID(t, database, root, "X/LP/1.mp3")
+	annotate(t, database, id)
+
+	os.Remove(filepath.Join(root, "X/LP/1.mp3"))
+	run(t, sc)
+	run(t, sc)
+	writeSong(t, root, "X/LP/back.mp3", "A", "X", "LP", audio("a"))
+	run(t, sc)
+
+	if got := songID(t, database, root, "X/LP/back.mp3"); got != id {
+		t.Fatalf("song id = %q, want %q", got, id)
+	}
+	checkAnnotated(t, database, id)
+	if got := query(t, database, "SELECT COUNT(*) FROM missing_song"); got != "0" {
+		t.Errorf("missing songs = %s, want 0", got)
 	}
 }

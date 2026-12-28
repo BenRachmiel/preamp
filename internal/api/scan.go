@@ -12,6 +12,9 @@ func (s *Server) SetScanner(sc *scanner.Scanner) {
 }
 
 func (s *Server) handleStartScan(r *http.Request) (*SubsonicResponse, error) {
+	if p := principalFrom(r); p != nil && !p.Admin {
+		return nil, &apiError{50, "only an admin can scan"}
+	}
 	if s.scanner == nil {
 		return nil, &apiError{0, "scanner not configured"}
 	}

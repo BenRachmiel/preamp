@@ -115,9 +115,18 @@ Tested with (pickiest first):
 
 ### Admin API
 
-A separate port (`:4534`) serves [Rig](https://github.com/BenRachmiel/rig): credentials, scans, listening statistics, and the gaps in the library (missing art, years, genres and synced lyrics). It is internal only; see below.
+A separate port (`:4534`) serves [Rig](https://github.com/BenRachmiel/rig): users, credentials, scans, listening statistics, play history, and the gaps in the library (missing art, years, genres and synced lyrics). It also serves `/rest/` for whoever the trusted headers name, so a front end needs no credential of its own. It is internal only; see below.
 
-Credentials, stars, ratings, playlists, plays and listening statistics belong to a username. The library is shared.
+### Users
+
+The library is shared. Credentials, stars, ratings, playlists, plays and listening statistics belong to a user, who is
+created the first time they sign in and is identified by the provider's permanent id (the OIDC `sub`), so a change of
+name loses nothing. Clients that sign in with a token or password use the user's name; API keys need no name.
+
+With `PREAMP_ADMINS` unset, everyone is an admin. Once it lists subjects, those are admins, and anyone new waits for
+one of them to approve their account. Admins scan the library and manage users (`/admin/users`); listeners only use
+it. A credential can also be limited to record no plays, or to change no stars, ratings or playlists. See
+[docs/multi-user.md](docs/multi-user.md).
 
 ## Auth
 
@@ -129,7 +138,7 @@ Three Subsonic auth methods, checked in order:
 
 Credentials are minted via the management UI with configurable TTL (default 7 days), per-client labels, and instant revocation. Failed attempts are limited to 10 per 5 minutes per peer address (forwarding headers are ignored). The limit applies to guessable secrets only: a request presenting a generated secret is always accepted, so clients behind a shared reverse proxy cannot lock each other out.
 
-The admin port trusts the `Remote-User` header. The Helm chart's NetworkPolicy limits it to the pods in `networkPolicy.adminClients`; on Cilium clusters that already allow all in-cluster traffic, also set `networkPolicy.ciliumDeny=true`.
+The admin port trusts the `Remote-User` header as the user's subject, with `Remote-Name` and `Remote-Email` (percent-encoded). The Helm chart's NetworkPolicy limits it to the pods in `networkPolicy.adminClients`; on Cilium clusters that already allow all in-cluster traffic, also set `networkPolicy.ciliumDeny=true`.
 
 ## Management UI
 
@@ -161,15 +170,10 @@ Both mint, renew, and revoke credentials scoped per authenticated user.
 | `PREAMP_OIDC_CLIENT_SECRET` | -- | OIDC client secret |
 | `PREAMP_OIDC_REDIRECT_URI` | -- | OIDC callback URL |
 | `PREAMP_LISTENBRAINZ_TOKEN` | -- | ListenBrainz user token; enables scrobble forwarding |
-| `PREAMP_LISTENBRAINZ_USER` | -- | Only forward this Subsonic user's plays (default: everyone) |
+| `PREAMP_LISTENBRAINZ_USER` | -- | Only forward the plays of this sign-in subject (default: everyone) |
 | `PREAMP_LISTENBRAINZ_URL` | `https://api.listenbrainz.org` | ListenBrainz API base URL |
-| `PREAMP_RENAME_USERS` | -- | `old=new,old=new`: move users' credentials, plays, stars, ratings and playlists at startup |
-
-### Renaming a user
-
-Set `PREAMP_RENAME_USERS` (chart: `config.renameUsers`) and restart. Where both names have starred or rated the
-same thing, the new name's wins. The log reports the rows moved; once done, remove the setting. Clients that sign in
-with a token or password must use the new username; API keys keep working.
+| `PREAMP_ADMINS` | -- | Sign-in subjects, comma-separated, who are always admins (chart: `config.admins`) |
+| `PREAMP_MERGE_USERS` | -- | `from=to` by subject: move one user's data to another at startup (chart: `config.mergeUsers`) |
 
 ### ListenBrainz scrobbling
 

@@ -57,7 +57,7 @@ func (s *Server) handleGetAlbumList2(r *http.Request) (*SubsonicResponse, error)
 			ORDER BY al.name COLLATE NOCASE LIMIT ? OFFSET ?`
 		args = []any{genre, size, offset}
 	case "starred":
-		username, err := requireUsername(r)
+		p, err := requireUser(r)
 		if err != nil {
 			return nil, err
 		}
@@ -65,9 +65,9 @@ func (s *Server) handleGetAlbumList2(r *http.Request) (*SubsonicResponse, error)
 			JOIN star st ON st.item_id = al.id
 			WHERE st.user_id = ? AND st.item_type = ?
 			ORDER BY st.created_at DESC LIMIT ? OFFSET ?`
-		args = []any{username, itemTypeAlbum, size, offset}
+		args = []any{p.ID, itemTypeAlbum, size, offset}
 	case "recent":
-		username, err := requireUsername(r)
+		p, err := requireUser(r)
 		if err != nil {
 			return nil, err
 		}
@@ -77,9 +77,9 @@ func (s *Server) handleGetAlbumList2(r *http.Request) (*SubsonicResponse, error)
 			WHERE ph.user_id = ?
 			GROUP BY al.id
 			ORDER BY MAX(ph.played_at) DESC LIMIT ? OFFSET ?`
-		args = []any{username, size, offset}
+		args = []any{p.ID, size, offset}
 	case "frequent":
-		username, err := requireUsername(r)
+		p, err := requireUser(r)
 		if err != nil {
 			return nil, err
 		}
@@ -89,7 +89,7 @@ func (s *Server) handleGetAlbumList2(r *http.Request) (*SubsonicResponse, error)
 			WHERE ph.user_id = ?
 			GROUP BY al.id
 			ORDER BY COUNT(*) DESC LIMIT ? OFFSET ?`
-		args = []any{username, size, offset}
+		args = []any{p.ID, size, offset}
 	default:
 		return nil, &apiError{0, "unknown list type: " + listType}
 	}
@@ -99,7 +99,7 @@ func (s *Server) handleGetAlbumList2(r *http.Request) (*SubsonicResponse, error)
 		return nil, err
 	}
 
-	annotateAlbums(conn, usernameFromRequest(r), albums)
+	annotateAlbums(conn, userID(r), albums)
 
 	resp := ok()
 	resp.AlbumList2 = &AlbumList2{Albums: albums}
@@ -123,7 +123,7 @@ func (s *Server) handleGetRandomSongs(r *http.Request) (*SubsonicResponse, error
 		return nil, err
 	}
 
-	username := usernameFromRequest(r)
+	username := userID(r)
 	annotateSongs(conn, username, songs)
 
 	resp := ok()
@@ -132,7 +132,7 @@ func (s *Server) handleGetRandomSongs(r *http.Request) (*SubsonicResponse, error
 }
 
 func (s *Server) handleGetStarred2(r *http.Request) (*SubsonicResponse, error) {
-	username, err := requireUsername(r)
+	p, err := requireUser(r)
 	if err != nil {
 		return nil, err
 	}
@@ -147,28 +147,28 @@ func (s *Server) handleGetStarred2(r *http.Request) (*SubsonicResponse, error) {
 	result.Artists, err = queryAll(conn, artistFromRow, artistSelect+`
 		JOIN star st ON st.item_id = a.id
 		WHERE st.user_id = ? AND st.item_type = ?
-		GROUP BY a.id ORDER BY st.created_at DESC`, username, itemTypeArtist)
+		GROUP BY a.id ORDER BY st.created_at DESC`, p.ID, itemTypeArtist)
 	if err != nil {
 		return nil, err
 	}
 	result.Albums, err = queryAll(conn, albumFromRow, albumSelect+`
 		JOIN star st ON st.item_id = al.id
 		WHERE st.user_id = ? AND st.item_type = ?
-		ORDER BY st.created_at DESC`, username, itemTypeAlbum)
+		ORDER BY st.created_at DESC`, p.ID, itemTypeAlbum)
 	if err != nil {
 		return nil, err
 	}
 	result.Songs, err = queryAll(conn, songFromRow, songSelect+`
 		JOIN star st ON st.item_id = s.id
 		WHERE st.user_id = ? AND st.item_type = ?
-		ORDER BY st.created_at DESC`, username, itemTypeSong)
+		ORDER BY st.created_at DESC`, p.ID, itemTypeSong)
 	if err != nil {
 		return nil, err
 	}
 
-	annotateSongs(conn, username, result.Songs)
-	annotateAlbums(conn, username, result.Albums)
-	annotateArtists(conn, username, result.Artists)
+	annotateSongs(conn, p.ID, result.Songs)
+	annotateAlbums(conn, p.ID, result.Albums)
+	annotateArtists(conn, p.ID, result.Artists)
 
 	resp := ok()
 	resp.Starred2 = &result
@@ -199,7 +199,7 @@ func (s *Server) handleGetSongsByGenre(r *http.Request) (*SubsonicResponse, erro
 		return nil, err
 	}
 
-	username := usernameFromRequest(r)
+	username := userID(r)
 	annotateSongs(conn, username, songs)
 
 	resp := ok()

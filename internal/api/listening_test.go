@@ -14,6 +14,7 @@ import (
 // addPlayAt records a play of songID at the given instant, bypassing the scrobble handler.
 func addPlayAt(t *testing.T, srv *Server, songID, user string, at time.Time) {
 	t.Helper()
+	owner := uid(t, srv, user)
 	conn, put, err := srv.db.WriteConn()
 	if err != nil {
 		t.Fatalf("WriteConn: %v", err)
@@ -21,7 +22,7 @@ func addPlayAt(t *testing.T, srv *Server, songID, user string, at time.Time) {
 	defer put()
 	if err := sqlitex.ExecuteTransient(conn,
 		`INSERT INTO play_history (id, song_id, user_id, played_at) VALUES (?, ?, ?, ?)`,
-		&sqlitex.ExecOptions{Args: []any{db.NewID(), songID, user, at.UTC().Format("2006-01-02T15:04:05")}}); err != nil {
+		&sqlitex.ExecOptions{Args: []any{db.NewID(), songID, owner, at.UTC().Format("2006-01-02T15:04:05")}}); err != nil {
 		t.Fatalf("insert play: %v", err)
 	}
 }

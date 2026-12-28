@@ -20,9 +20,9 @@ type OIDCAuthenticator struct {
 	verifier     *oidc.IDTokenVerifier
 
 	// Pending auth state: maps state → pkce verifier. Short-lived, cleaned by reaper.
-	mu       sync.Mutex
-	pending  map[string]*pendingAuth
-	stop     chan struct{}
+	mu      sync.Mutex
+	pending map[string]*pendingAuth
+	stop    chan struct{}
 }
 
 type pendingAuth struct {
@@ -84,7 +84,7 @@ func (a *OIDCAuthenticator) LoginHandler(w http.ResponseWriter, r *http.Request)
 }
 
 // CallbackHandler processes the OIDC callback, exchanges the code, and verifies the ID token.
-func (a *OIDCAuthenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) (string, error) {
+func (a *OIDCAuthenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) (Identity, error) {
 	state := r.FormValue("state")
 	code := r.FormValue("code")
 
@@ -96,7 +96,7 @@ func (a *OIDCAuthenticator) CallbackHandler(w http.ResponseWriter, r *http.Reque
 	a.mu.Unlock()
 
 	if !ok {
-		return "", fmt.Errorf("invalid or expired state")
+		return Identity{}, fmt.Errorf("invalid or expired state")
 	}
 
 	ctx := r.Context()
@@ -104,32 +104,29 @@ func (a *OIDCAuthenticator) CallbackHandler(w http.ResponseWriter, r *http.Reque
 		oauth2.SetAuthURLParam("code_verifier", pa.codeVerifier),
 	)
 	if err != nil {
-		return "", fmt.Errorf("token exchange: %w", err)
+		return Identity{}, fmt.Errorf("token exchange: %w", err)
 	}
 
 	rawIDToken, ok := token.Extra("id_token").(string)
 	if !ok {
-		return "", fmt.Errorf("no id_token in response")
+		return Identity{}, fmt.Errorf("no id_token in response")
 	}
 
 	idToken, err := a.verifier.Verify(ctx, rawIDToken)
 	if err != nil {
-		return "", fmt.Errorf("verifying id_token: %w", err)
+		return Identity{}, fmt.Errorf("verifying id_token: %w", err)
 	}
 
 	var claims struct {
 		PreferredUsername string `json:"preferred_username"`
-		Sub              string `json:"sub"`
+		Sub               string `json:"sub"`
+		Email             string `json:"email"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
-		return "", fmt.Errorf("parsing claims: %w", err)
+		return Identity{}, fmt.Errorf("parsing claims: %w", err)
 	}
 
-	username := claims.PreferredUsername
-	if username == "" {
-		username = claims.Sub
-	}
-	return username, nil
+	return Identity{Subject: claims.Sub, Name: claims.PreferredUsername, Email: claims.Email}, nil
 }
 
 func s256Challenge(verifier string) string {

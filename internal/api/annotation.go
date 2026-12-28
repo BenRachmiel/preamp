@@ -25,24 +25,24 @@ var starParams = []struct {
 }
 
 func (s *Server) handleStar(r *http.Request) (*SubsonicResponse, error) {
-	return s.changeStars(r, func(conn *sqlite.Conn, username, id, itemType string) error {
+	return s.changeStars(r, func(conn *sqlite.Conn, userID, id, itemType string) error {
 		return sqlitex.ExecuteTransient(conn,
 			`INSERT OR IGNORE INTO star (id, user_id, item_id, item_type) VALUES (?, ?, ?, ?)`,
-			&sqlitex.ExecOptions{Args: []any{db.NewID(), username, id, itemType}})
+			&sqlitex.ExecOptions{Args: []any{db.NewID(), userID, id, itemType}})
 	})
 }
 
 func (s *Server) handleUnstar(r *http.Request) (*SubsonicResponse, error) {
-	return s.changeStars(r, func(conn *sqlite.Conn, username, id, itemType string) error {
+	return s.changeStars(r, func(conn *sqlite.Conn, userID, id, itemType string) error {
 		return sqlitex.ExecuteTransient(conn,
 			`DELETE FROM star WHERE user_id = ? AND item_id = ? AND item_type = ?`,
-			&sqlitex.ExecOptions{Args: []any{username, id, itemType}})
+			&sqlitex.ExecOptions{Args: []any{userID, id, itemType}})
 	})
 }
 
 // changeStars applies change to every item in the request, in one transaction.
-func (s *Server) changeStars(r *http.Request, change func(conn *sqlite.Conn, username, id, itemType string) error) (_ *SubsonicResponse, err error) {
-	username, err := requireUsername(r)
+func (s *Server) changeStars(r *http.Request, change func(conn *sqlite.Conn, userID, id, itemType string) error) (_ *SubsonicResponse, err error) {
+	p, err := requireWriter(r)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (s *Server) changeStars(r *http.Request, change func(conn *sqlite.Conn, use
 
 	for _, sp := range starParams {
 		for _, id := range r.Form[sp.param] {
-			if err := change(conn, username, id, sp.itemType); err != nil {
+			if err := change(conn, p.ID, id, sp.itemType); err != nil {
 				return nil, err
 			}
 		}

@@ -11,7 +11,7 @@ func TestSessionCreateGetDelete(t *testing.T) {
 	store := NewSessionStore()
 	defer store.Close()
 
-	id, cookie := store.Create("alice")
+	id, cookie := store.Create("id", "alice")
 	if id == "" {
 		t.Fatal("empty session ID")
 	}
@@ -48,7 +48,7 @@ func TestSessionExpiry(t *testing.T) {
 	store := NewSessionStore()
 	defer store.Close()
 
-	id, cookie := store.Create("bob")
+	id, cookie := store.Create("id", "bob")
 
 	// Manually expire it.
 	store.mu.Lock()
@@ -67,7 +67,7 @@ func TestSessionReap(t *testing.T) {
 	store := NewSessionStore()
 	defer store.Close()
 
-	id, _ := store.Create("charlie")
+	id, _ := store.Create("id", "charlie")
 
 	// Expire and reap.
 	store.mu.Lock()

@@ -7,12 +7,23 @@ const playHistory = `
 CREATE TABLE IF NOT EXISTS play_history (
 	seq       INTEGER PRIMARY KEY AUTOINCREMENT,
 	id        TEXT NOT NULL UNIQUE,
-	song_id   TEXT NOT NULL REFERENCES song(id),
+	song_id   TEXT NOT NULL,  -- may be in missing_song, so no foreign key
 	user_id   TEXT NOT NULL,
 	played_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_play_history_played ON play_history(played_at);
 CREATE INDEX IF NOT EXISTS idx_play_history_user_song ON play_history(user_id, song_id);
+CREATE INDEX IF NOT EXISTS idx_play_history_user_played ON play_history(user_id, played_at);
+`
+
+// playlistSong is separate because migratePlaylistSong recreates the table.
+const playlistSong = `
+CREATE TABLE IF NOT EXISTS playlist_song (
+	playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+	song_id     TEXT NOT NULL,  -- may be in missing_song, so no foreign key
+	position    INTEGER NOT NULL,
+	PRIMARY KEY (playlist_id, position)
+);
 `
 
 // searchTables hold no content of their own: rowids refer to song, artist and album.
@@ -83,18 +94,43 @@ CREATE INDEX IF NOT EXISTS idx_song_title ON song(title);
 CREATE INDEX IF NOT EXISTS idx_song_genre ON song(genre);
 
 ` + searchTables + `
+CREATE TABLE IF NOT EXISTS user (
+	id         TEXT PRIMARY KEY,
+	subject    TEXT NOT NULL UNIQUE, -- the sign-in provider's permanent id
+	name       TEXT NOT NULL UNIQUE,
+	email      TEXT NOT NULL DEFAULT '',
+	status     TEXT NOT NULL CHECK(status IN ('pending', 'active', 'disabled')),
+	role       TEXT NOT NULL CHECK(role IN ('admin', 'listener')),
+	created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
+);
+
+-- Songs whose files are gone but that someone's plays, stars or playlists refer
+-- to. A file with the same audio gets the id back.
+CREATE TABLE IF NOT EXISTS missing_song (
+	id            TEXT PRIMARY KEY,
+	fingerprint   TEXT NOT NULL,
+	path          TEXT NOT NULL,
+	title         TEXT NOT NULL,
+	artist        TEXT NOT NULL,
+	album         TEXT NOT NULL,
+	missing_since TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now'))
+);
+
 CREATE TABLE IF NOT EXISTS credential (
 	id                 TEXT PRIMARY KEY,
-	username           TEXT NOT NULL,
+	user_id            TEXT NOT NULL,
 	hashed_api_key     BLOB NOT NULL,
 	encrypted_password BLOB,
 	client_name        TEXT NOT NULL DEFAULT '',
 	legacy_auth        INTEGER NOT NULL DEFAULT 0,
 	expires_at         TEXT,
 	created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now')),
-	api_key_digest     BLOB  -- sha256 of a generated secret; NULL: verify with hashed_api_key
+	api_key_digest     BLOB,  -- sha256 of a generated secret; NULL: verify with hashed_api_key
+	no_history         INTEGER NOT NULL DEFAULT 0, -- its plays are not recorded
+	read_only          INTEGER NOT NULL DEFAULT 0  -- cannot change stars, ratings or playlists
 );
-CREATE INDEX IF NOT EXISTS idx_credential_username ON credential(username);
+DROP INDEX IF EXISTS idx_credential_username;
+CREATE INDEX IF NOT EXISTS idx_credential_user ON credential(user_id);
 
 CREATE TABLE IF NOT EXISTS star (
 	id        TEXT PRIMARY KEY,
@@ -124,13 +160,7 @@ CREATE TABLE IF NOT EXISTS playlist (
 );
 CREATE INDEX IF NOT EXISTS idx_playlist_user ON playlist(user_id);
 
-CREATE TABLE IF NOT EXISTS playlist_song (
-	playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
-	song_id     TEXT NOT NULL REFERENCES song(id),
-	position    INTEGER NOT NULL,
-	PRIMARY KEY (playlist_id, position)
-);
-
+` + playlistSong + `
 CREATE TABLE IF NOT EXISTS rating (
 	user_id TEXT NOT NULL,
 	item_id TEXT NOT NULL,

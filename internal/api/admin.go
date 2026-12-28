@@ -29,6 +29,8 @@ type adminCredential struct {
 	ExpiresAt  string `json:"expires_at,omitempty"`
 	Expired    bool   `json:"expired"`
 	Secret     string `json:"secret,omitempty"`
+	NoHistory  bool   `json:"no_history"`
+	ReadOnly   bool   `json:"read_only"`
 }
 
 type adminStats struct {
@@ -52,23 +54,32 @@ type createCredentialRequest struct {
 	ClientName string `json:"client_name"`
 	LegacyAuth bool   `json:"legacy_auth"`
 	TTL        string `json:"ttl"`
+	NoHistory  bool   `json:"no_history"`
+	ReadOnly   bool   `json:"read_only"`
 }
 
-// adminUsername extracts the username set by adminAuthMiddleware.
-func adminUsername(r *http.Request) string {
-	if u, ok := r.Context().Value(usernameKey).(string); ok {
-		return u
-	}
-	return ""
+type whoami struct {
+	Username string `json:"username"`
+	Status   string `json:"status"`
+	Admin    bool   `json:"admin"`
 }
 
 func (s *Server) handleAdminWhoami(w http.ResponseWriter, r *http.Request) error {
-	writeJSON(w, http.StatusOK, map[string]string{"username": adminUsername(r)})
+	p := principalFrom(r)
+	status := p.Status
+	if s.access().Active(p.User) {
+		status = db.StatusActive
+	}
+	writeJSON(w, http.StatusOK, whoami{p.Name, status, p.Admin})
 	return nil
 }
 
+// credentialSelect reads the columns scanAdminCredential expects.
+const credentialSelect = `SELECT c.id, u.name, c.client_name, c.legacy_auth, c.created_at, c.expires_at, c.no_history, c.read_only
+	FROM credential c JOIN user u ON u.id = c.user_id `
+
 func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Request) error {
-	username := adminUsername(r)
+	owner := userID(r)
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
@@ -78,10 +89,9 @@ func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Reque
 
 	creds := []adminCredential{}
 	err = sqlitex.ExecuteTransient(conn,
-		`SELECT id, username, client_name, legacy_auth, created_at, expires_at
-		 FROM credential WHERE username = ? ORDER BY created_at DESC`,
+		credentialSelect+`WHERE c.user_id = ? ORDER BY c.created_at DESC`,
 		&sqlitex.ExecOptions{
-			Args: []any{username},
+			Args: []any{owner},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				creds = append(creds, scanAdminCredential(stmt))
 				return nil
@@ -96,7 +106,7 @@ func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Request) error {
-	username := adminUsername(r)
+	p := principalFrom(r)
 
 	var req createCredentialRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -132,9 +142,9 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 		return err
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`INSERT INTO credential (id, username, hashed_api_key, encrypted_password, client_name, legacy_auth, expires_at, api_key_digest)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		&sqlitex.ExecOptions{Args: []any{id, username, hashed, encrypted, req.ClientName, legacyFlag, expiresAt, auth.KeyDigest(secret)}})
+		`INSERT INTO credential (id, user_id, hashed_api_key, encrypted_password, client_name, legacy_auth, expires_at, api_key_digest, no_history, read_only)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		&sqlitex.ExecOptions{Args: []any{id, p.ID, hashed, encrypted, req.ClientName, legacyFlag, expiresAt, auth.KeyDigest(secret), req.NoHistory, req.ReadOnly}})
 	put()
 	if err != nil {
 		return err
@@ -146,8 +156,10 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 	}
 	cred := adminCredential{
 		ID:         id,
-		Username:   username,
+		Username:   p.Name,
 		ClientName: req.ClientName,
+		NoHistory:  req.NoHistory,
+		ReadOnly:   req.ReadOnly,
 		LegacyAuth: req.LegacyAuth,
 		CreatedAt:  db.WithZone(db.Timestamp(time.Now())),
 		ExpiresAt:  db.WithZone(expiresAtStr),
@@ -158,7 +170,7 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Request) error {
-	username := adminUsername(r)
+	owner := userID(r)
 	id := r.PathValue("id")
 
 	newExpiry := db.Expiry(s.cfg.CredentialTTL)
@@ -170,8 +182,8 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 
 	var changed int
 	err = sqlitex.ExecuteTransient(conn,
-		`UPDATE credential SET expires_at = IIF(expires_at IS NULL, NULL, ?) WHERE id = ? AND username = ?`,
-		&sqlitex.ExecOptions{Args: []any{newExpiry, id, username}})
+		`UPDATE credential SET expires_at = IIF(expires_at IS NULL, NULL, ?) WHERE id = ? AND user_id = ?`,
+		&sqlitex.ExecOptions{Args: []any{newExpiry, id, owner}})
 	changed = conn.Changes()
 	put()
 	if err != nil {
@@ -182,7 +194,7 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Read back the updated credential.
-	cred, err := s.getAdminCredential(id, username)
+	cred, err := s.getAdminCredential(id, owner)
 	if err != nil {
 		return err
 	}
@@ -191,7 +203,7 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Request) error {
-	username := adminUsername(r)
+	owner := userID(r)
 	id := r.PathValue("id")
 
 	conn, put, err := s.db.WriteConn()
@@ -200,8 +212,8 @@ func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Requ
 	}
 
 	err = sqlitex.ExecuteTransient(conn,
-		`DELETE FROM credential WHERE id = ? AND username = ?`,
-		&sqlitex.ExecOptions{Args: []any{id, username}})
+		`DELETE FROM credential WHERE id = ? AND user_id = ?`,
+		&sqlitex.ExecOptions{Args: []any{id, owner}})
 	changed := conn.Changes()
 	put()
 	if err != nil {
@@ -437,8 +449,11 @@ func (s *Server) collectorAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		// No bearer token — fall through to admin auth (Remote-User / dev mode).
-		s.adminAuthMiddleware(next).ServeHTTP(w, r)
+		// No bearer token: an admin may read it too.
+		s.adminAuthMiddleware(s.admin(s.adminOnly(func(w http.ResponseWriter, r *http.Request) error {
+			next.ServeHTTP(w, r)
+			return nil
+		}))).ServeHTTP(w, r)
 	})
 }
 
@@ -460,7 +475,18 @@ type playHistoryEntry struct {
 	Artist   string `json:"artist"`
 }
 
+// handlePlayHistory is everyone's plays, for the collector and admins.
 func (s *Server) handlePlayHistory(w http.ResponseWriter, r *http.Request) error {
+	return s.writePlays(w, r, "")
+}
+
+// handleHistory is the caller's own plays after the position since, oldest first.
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) error {
+	return s.writePlays(w, r, userID(r))
+}
+
+// writePlays answers with one user's plays, or everyone's when owner is empty.
+func (s *Server) writePlays(w http.ResponseWriter, r *http.Request, owner string) error {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 {
@@ -480,16 +506,17 @@ func (s *Server) handlePlayHistory(w http.ResponseWriter, r *http.Request) error
 	err = sqlitex.ExecuteTransient(conn,
 		`SELECT ph.rowid, ph.played_at,
 		        s.id, s.title, s.duration, s.track, s.disc, s.year, s.genre, s.bitrate,
-		        al.id, al.name, a.id, a.name, ph.user_id
+		        al.id, al.name, a.id, a.name, u.name
 		 FROM play_history ph
+		 JOIN user u ON u.id = ph.user_id
 		 JOIN song s ON s.id = ph.song_id
 		 JOIN album al ON al.id = s.album_id
 		 JOIN artist a ON a.id = al.artist_id
-		 WHERE ph.rowid > ?
+		 WHERE ph.rowid > ?1 AND (?3 = '' OR ph.user_id = ?3)
 		 ORDER BY ph.rowid ASC
-		 LIMIT ?`,
+		 LIMIT ?2`,
 		&sqlitex.ExecOptions{
-			Args: []any{since, limit},
+			Args: []any{since, limit, owner},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				entries = append(entries, playHistoryEntry{
 					Rowid:    stmt.ColumnInt64(0),
@@ -535,13 +562,15 @@ func scanAdminCredential(stmt *sqlite.Stmt) adminCredential {
 		Username:   stmt.ColumnText(1),
 		ClientName: stmt.ColumnText(2),
 		LegacyAuth: stmt.ColumnInt(3) == 1,
+		NoHistory:  stmt.ColumnInt(6) == 1,
+		ReadOnly:   stmt.ColumnInt(7) == 1,
 		CreatedAt:  db.WithZone(stmt.ColumnText(4)),
 		ExpiresAt:  db.WithZone(expiresAt),
 		Expired:    expired,
 	}
 }
 
-func (s *Server) getAdminCredential(id, username string) (*adminCredential, error) {
+func (s *Server) getAdminCredential(id, owner string) (*adminCredential, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
 		return nil, err
@@ -550,10 +579,9 @@ func (s *Server) getAdminCredential(id, username string) (*adminCredential, erro
 
 	var cred *adminCredential
 	err = sqlitex.ExecuteTransient(conn,
-		`SELECT id, username, client_name, legacy_auth, created_at, expires_at
-		 FROM credential WHERE id = ? AND username = ?`,
+		credentialSelect+`WHERE c.id = ? AND c.user_id = ?`,
 		&sqlitex.ExecOptions{
-			Args: []any{id, username},
+			Args: []any{id, owner},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				c := scanAdminCredential(stmt)
 				cred = &c

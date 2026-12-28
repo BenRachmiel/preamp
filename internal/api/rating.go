@@ -7,7 +7,7 @@ import (
 )
 
 func (s *Server) handleSetRating(r *http.Request) (*SubsonicResponse, error) {
-	username, err := requireUsername(r)
+	p, err := requireWriter(r)
 	if err != nil {
 		return nil, err
 	}
@@ -31,12 +31,12 @@ func (s *Server) handleSetRating(r *http.Request) (*SubsonicResponse, error) {
 	if rating == 0 {
 		err = sqlitex.ExecuteTransient(conn,
 			`DELETE FROM rating WHERE user_id = ? AND item_id = ?`,
-			&sqlitex.ExecOptions{Args: []any{username, id}})
+			&sqlitex.ExecOptions{Args: []any{p.ID, id}})
 	} else {
 		err = sqlitex.ExecuteTransient(conn,
 			`INSERT INTO rating (user_id, item_id, rating) VALUES (?, ?, ?)
 			 ON CONFLICT(user_id, item_id) DO UPDATE SET rating = excluded.rating`,
-			&sqlitex.ExecOptions{Args: []any{username, id, rating}})
+			&sqlitex.ExecOptions{Args: []any{p.ID, id, rating}})
 	}
 	if err != nil {
 		return nil, err

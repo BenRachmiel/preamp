@@ -310,10 +310,16 @@ func (s *Scanner) scan() error {
 	for path, row := range moves {
 		knownFiles[path] = row
 	}
+	if err := s.reviveMissing(added, moves); err != nil {
+		return fmt.Errorf("looking for songs that came back: %w", err)
+	}
 	for chunk := range slices.Chunk(added, batchSize) {
 		if err := s.insertBatch(chunk, knownFiles, changes); err != nil {
 			return fmt.Errorf("inserting new tracks: %w", err)
 		}
+	}
+	if err := s.forgetRevived(); err != nil {
+		return fmt.Errorf("forgetting songs that came back: %w", err)
 	}
 	if len(moves) > 0 {
 		s.log.Info("kept moved tracks", "count", len(moves))
@@ -404,6 +410,7 @@ type trackInfo struct {
 	duration    int    // seconds
 	bitrate     int    // kbps
 	fingerprint string
+	id          string // of the missing song this is; empty for any other
 }
 
 func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo, err error) {
@@ -608,7 +615,10 @@ func (s *Scanner) upsertAlbum(conn *sqlite.Conn, artistID, name string, year int
 }
 
 func (s *Scanner) upsertSong(conn *sqlite.Conn, t trackInfo, artistID, albumID string) error {
-	id := db.NewID()
+	id := t.id
+	if id == "" {
+		id = db.NewID()
+	}
 	return sqlitex.ExecuteTransient(conn, `
 		INSERT INTO song (id, album_id, artist_id, title, track, disc, year, genre,
 		                   duration, size, suffix, bitrate, content_type, path, file_mtime,
@@ -652,8 +662,9 @@ func (s *Scanner) updateAlbumStats(conn *sqlite.Conn) error {
 	`, nil)
 }
 
-// deleteSongs removes songs (and related play_history, star, playlist_song rows)
-// for paths that no longer exist on disk. Batches in chunks of 500.
+// deleteSongs removes songs for paths that no longer exist on disk. Plays, stars
+// and playlist entries stay, and such a song is remembered in missing_song so
+// that they apply again if its audio returns. Batches in chunks of 500.
 func (s *Scanner) deleteSongs(paths []string) error {
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
@@ -707,11 +718,16 @@ func (s *Scanner) deleteSongs(paths []string) error {
 			}
 
 			for _, q := range []string{
-				`DELETE FROM play_history WHERE song_id IN (` + idPlaceholders + `)`,
-				`DELETE FROM star WHERE item_id IN (` + idPlaceholders + `) AND item_type = 'song'`,
+				`INSERT OR REPLACE INTO missing_song (id, fingerprint, path, title, artist, album)
+				 SELECT s.id, s.fingerprint, s.path, s.title, a.name, al.name
+				 FROM song s JOIN artist a ON a.id = s.artist_id JOIN album al ON al.id = s.album_id
+				 WHERE s.id IN (` + idPlaceholders + `) AND (
+				       EXISTS (SELECT 1 FROM play_history WHERE song_id = s.id)
+				    OR EXISTS (SELECT 1 FROM star WHERE item_id = s.id)
+				    OR EXISTS (SELECT 1 FROM rating WHERE item_id = s.id)
+				    OR EXISTS (SELECT 1 FROM playlist_song WHERE song_id = s.id))`,
 				`UPDATE playlist SET updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now')
 				 WHERE id IN (SELECT playlist_id FROM playlist_song WHERE song_id IN (` + idPlaceholders + `))`,
-				`DELETE FROM playlist_song WHERE song_id IN (` + idPlaceholders + `)`,
 			} {
 				if err = sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: idArgs}); err != nil {
 					endFn(&err)

@@ -81,6 +81,8 @@ func (s *Server) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /admin/playhistory", s.collectorAuth(s.admin(s.handlePlayHistory)))
 	mux.Handle("/", s.adminAuthMiddleware(s.adminMux))
+	// rig's Subsonic calls, made for whoever the trusted headers name.
+	mux.Handle("/rest/", s.internalMiddleware(s.subsonicMux))
 
 	// pprof on the admin port — no auth, internal-only.
 	mux.HandleFunc("GET /debug/pprof/", pprof.Index)
@@ -209,14 +211,27 @@ func (s *Server) subsonicRoutes() {
 }
 
 func (s *Server) adminRoutes() {
+	// Anyone signed in may ask who they are, whatever their status.
 	s.adminMux.HandleFunc("GET /admin/whoami", s.admin(s.handleAdminWhoami))
-	s.adminMux.HandleFunc("GET /admin/credentials", s.admin(s.handleAdminListCredentials))
-	s.adminMux.HandleFunc("POST /admin/credentials", s.admin(s.handleAdminCreateCredential))
-	s.adminMux.HandleFunc("POST /admin/credentials/{id}/renew", s.admin(s.handleAdminRenewCredential))
-	s.adminMux.HandleFunc("DELETE /admin/credentials/{id}", s.admin(s.handleAdminDeleteCredential))
-	s.adminMux.HandleFunc("GET /admin/stats", s.admin(s.handleAdminStats))
-	s.adminMux.HandleFunc("GET /admin/listening", s.admin(s.handleListening))
-	s.adminMux.HandleFunc("GET /admin/issues", s.admin(s.handleAdminIssues))
-	s.adminMux.HandleFunc("GET /admin/scan", s.admin(s.handleAdminGetScanStatus))
-	s.adminMux.HandleFunc("POST /admin/scan", s.admin(s.handleAdminStartScan))
+
+	user := func(pattern string, h func(http.ResponseWriter, *http.Request) error) {
+		s.adminMux.HandleFunc(pattern, s.admin(s.activeOnly(h)))
+	}
+	user("GET /admin/credentials", s.handleAdminListCredentials)
+	user("POST /admin/credentials", s.handleAdminCreateCredential)
+	user("POST /admin/credentials/{id}/renew", s.handleAdminRenewCredential)
+	user("DELETE /admin/credentials/{id}", s.handleAdminDeleteCredential)
+	user("GET /admin/stats", s.handleAdminStats)
+	user("GET /admin/listening", s.handleListening)
+	user("GET /admin/history", s.handleHistory)
+	user("GET /admin/issues", s.handleAdminIssues)
+	user("GET /admin/scan", s.handleAdminGetScanStatus)
+
+	admin := func(pattern string, h func(http.ResponseWriter, *http.Request) error) {
+		s.adminMux.HandleFunc(pattern, s.admin(s.adminOnly(h)))
+	}
+	admin("POST /admin/scan", s.handleAdminStartScan)
+	admin("GET /admin/users", s.handleAdminListUsers)
+	admin("PATCH /admin/users/{id}", s.handleAdminUpdateUser)
+	admin("DELETE /admin/users/{id}", s.handleAdminDeleteUser)
 }

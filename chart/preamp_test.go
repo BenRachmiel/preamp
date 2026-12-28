@@ -45,7 +45,7 @@ func assertContains(t *testing.T, got string, want bool, substrings ...string) {
 
 func TestNetworkPolicyDefault(t *testing.T) {
 	got := render(t)
-	assertContains(t, got, true, "kind: NetworkPolicy", "port: 4533", "port: 4534", `values: ["rig","gain-downloader"]`)
+	assertContains(t, got, true, "kind: NetworkPolicy", "port: 4533", "port: 4534", `values: ["rig"]`)
 	assertContains(t, got, false, "port: 4180", "CiliumNetworkPolicy")
 }
 

@@ -110,7 +110,11 @@ func exec(t *testing.T, database *db.DB, stmts ...string) {
 
 func addPlay(t *testing.T, database *db.DB, songID, user, at string) {
 	t.Helper()
-	exec(t, database, `INSERT INTO play_history (id, song_id, user_id, played_at) VALUES ('`+songID+user+at+`', '`+songID+`', '`+user+`', '`+at+`')`)
+	u, err := database.SignIn(user, user, "", db.Access{})
+	if err != nil {
+		t.Fatalf("SignIn: %v", err)
+	}
+	exec(t, database, `INSERT INTO play_history (id, song_id, user_id, played_at) VALUES ('`+songID+user+at+`', '`+songID+`', '`+u.ID+`', '`+at+`')`)
 }
 
 func TestFirstRunSkipsExistingBacklog(t *testing.T) {

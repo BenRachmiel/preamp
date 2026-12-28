@@ -1,6 +1,11 @@
 package api
 
-import "net/http"
+import (
+	"errors"
+	"net/http"
+
+	"github.com/BenRachmiel/preamp/internal/db"
+)
 
 func (s *Server) handlePing(r *http.Request) (*SubsonicResponse, error) {
 	return ok(), nil
@@ -26,11 +31,28 @@ func (s *Server) handleGetUser(r *http.Request) (*SubsonicResponse, error) {
 	if username == "" {
 		return nil, &apiError{10, "missing required param: username"}
 	}
+	// Without authentication there may be no caller to compare with.
+	admin := true
+	if p := principalFrom(r); p != nil {
+		if username != p.Name && !p.Admin {
+			return nil, &apiError{50, "only an admin can see other users"}
+		}
+		admin = p.Admin
+		if username != p.Name {
+			u, err := s.db.UserBy("WHERE name = ?", username)
+			if errors.Is(err, db.ErrNoUser) {
+				return nil, &apiError{70, "user not found"}
+			} else if err != nil {
+				return nil, err
+			}
+			admin = s.access().Admin(u)
+		}
+	}
 	resp := ok()
 	resp.User = &User{
 		Username:          username,
 		ScrobblingEnabled: true,
-		AdminRole:         true,
+		AdminRole:         admin,
 		SettingsRole:      true,
 		DownloadRole:      true,
 		UploadRole:        false,

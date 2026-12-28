@@ -79,7 +79,7 @@ func (s *Server) handleGetTopSongs(r *http.Request) (*SubsonicResponse, error) {
 		return nil, err
 	}
 
-	username := usernameFromRequest(r)
+	username := userID(r)
 	annotateSongs(conn, username, songs)
 
 	resp := ok()

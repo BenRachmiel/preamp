@@ -269,7 +269,7 @@ func (f *Forwarder) pending(after int64) ([]play, error) {
 		 JOIN song s ON s.id = ph.song_id
 		 JOIN album al ON al.id = s.album_id
 		 JOIN artist a ON a.id = s.artist_id
-		 WHERE ph.rowid > ? AND (? = '' OR ph.user_id = ?)
+		 WHERE ph.rowid > ? AND (? = '' OR ph.user_id = (SELECT id FROM user WHERE subject = ?))
 		 ORDER BY ph.rowid
 		 LIMIT ?`,
 		&sqlitex.ExecOptions{

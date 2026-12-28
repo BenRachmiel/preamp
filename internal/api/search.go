@@ -69,10 +69,10 @@ func (s *Server) handleSearch3(r *http.Request) (*SubsonicResponse, error) {
 		return nil, err
 	}
 
-	username := usernameFromRequest(r)
-	annotateSongs(conn, username, result.Songs)
-	annotateAlbums(conn, username, result.Albums)
-	annotateArtists(conn, username, result.Artists)
+	viewer := userID(r)
+	annotateSongs(conn, viewer, result.Songs)
+	annotateAlbums(conn, viewer, result.Albums)
+	annotateArtists(conn, viewer, result.Artists)
 
 	resp := ok()
 	resp.SearchResult3 = &result

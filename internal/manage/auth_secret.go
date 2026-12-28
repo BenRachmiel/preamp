@@ -60,7 +60,7 @@ func (a *SecretAuthenticator) LoginHandler(w http.ResponseWriter, r *http.Reques
 }
 
 // CallbackHandler validates the POST form credentials.
-func (a *SecretAuthenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) (string, error) {
+func (a *SecretAuthenticator) CallbackHandler(w http.ResponseWriter, r *http.Request) (Identity, error) {
 	username := r.FormValue("username")
 	password := r.FormValue("password")
 
@@ -68,7 +68,7 @@ func (a *SecretAuthenticator) CallbackHandler(w http.ResponseWriter, r *http.Req
 	passwordMatch := subtle.ConstantTimeCompare([]byte(password), []byte(a.password)) == 1
 
 	if !usernameMatch || !passwordMatch {
-		return "", fmt.Errorf("invalid credentials")
+		return Identity{}, fmt.Errorf("invalid credentials")
 	}
-	return a.username, nil
+	return Identity{Subject: a.username, Name: a.username}, nil
 }
