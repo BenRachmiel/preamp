@@ -35,6 +35,7 @@ user(id, subject UNIQUE, name UNIQUE, email, status, role, created_at)
 | Rescan (`/admin/scan`, `startScan`), managing users, everyone's play history | preamp |
 | Editing, moving, deleting and uploading files; imports and the inbox; Discover changes | rig |
 | Own stars, ratings, plays, playlists and credentials | any active user, on their own data |
+| Seeing and revoking others' credentials (`/admin/credentials?scope=all`); never creating or renewing them | preamp |
 
 preamp never sees rig's file changes (its music volume is read-only), so rig enforces those, using
 `/admin/whoami`. No answer means no access.

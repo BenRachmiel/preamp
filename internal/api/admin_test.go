@@ -256,6 +256,10 @@ func TestAdminDeleteCredential(t *testing.T) {
 
 func TestAdminCrossUserProtection(t *testing.T) {
 	srv := testServer(t, testServerOpts{encryptionKey: testEncryptionKey})
+	// With no admins named everyone is one, so name someone else.
+	srv.cfg.Admins = []string{"boss"}
+	uid(t, srv, "alice")
+	uid(t, srv, "bob")
 
 	// Alice creates a credential.
 	body := map[string]any{"client_name": "alice-phone", "ttl": "1h"}

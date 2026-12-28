@@ -78,8 +78,16 @@ func (s *Server) handleAdminWhoami(w http.ResponseWriter, r *http.Request) error
 const credentialSelect = `SELECT c.id, u.name, c.client_name, c.legacy_auth, c.created_at, c.expires_at, c.no_history, c.read_only
 	FROM credential c JOIN user u ON u.id = c.user_id `
 
+// handleAdminListCredentials lists the caller's credentials, or with scope=all,
+// which only an admin may ask for, everyone's.
 func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Request) error {
 	owner := userID(r)
+	if r.URL.Query().Get("scope") == "all" {
+		if !principalFrom(r).Admin {
+			return &apiError{http.StatusForbidden, "only an admin can see other users' credentials"}
+		}
+		owner = ""
+	}
 
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
@@ -89,7 +97,7 @@ func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Reque
 
 	creds := []adminCredential{}
 	err = sqlitex.ExecuteTransient(conn,
-		credentialSelect+`WHERE c.user_id = ? ORDER BY c.created_at DESC`,
+		credentialSelect+`WHERE ?1 = '' OR c.user_id = ?1 ORDER BY c.created_at DESC`,
 		&sqlitex.ExecOptions{
 			Args: []any{owner},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
@@ -202,8 +210,10 @@ func (s *Server) handleAdminRenewCredential(w http.ResponseWriter, r *http.Reque
 	return nil
 }
 
+// handleAdminDeleteCredential revokes one of the caller's credentials; an admin
+// may revoke anyone's.
 func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Request) error {
-	owner := userID(r)
+	p := principalFrom(r)
 	id := r.PathValue("id")
 
 	conn, put, err := s.db.WriteConn()
@@ -212,8 +222,8 @@ func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Requ
 	}
 
 	err = sqlitex.ExecuteTransient(conn,
-		`DELETE FROM credential WHERE id = ? AND user_id = ?`,
-		&sqlitex.ExecOptions{Args: []any{id, owner}})
+		`DELETE FROM credential WHERE id = ?1 AND (user_id = ?2 OR ?3)`,
+		&sqlitex.ExecOptions{Args: []any{id, p.ID, p.Admin}})
 	changed := conn.Changes()
 	put()
 	if err != nil {

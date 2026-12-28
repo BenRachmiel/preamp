@@ -192,3 +192,25 @@ func playlistID(t *testing.T, srv *Server) string {
 	}
 	return ids[0]
 }
+
+func TestAdminSeesAndRevokesEveryonesCredentials(t *testing.T) {
+	srv := multiUser(t)
+	theirs := seedCredential(t, srv, "grace", "gracepassword", false)
+	mine := seedCredential(t, srv, "ada", "adapassword", false)
+	execSQL(t, srv, "UPDATE user SET status = 'active'")
+
+	list := func(user, query string) []adminCredential {
+		return decodeJSON[[]adminCredential](t, internal(t, srv, "GET", "/admin/credentials"+query, user, ""))
+	}
+	if got := list("boss", "?scope=all"); len(got) != 2 {
+		t.Errorf("everyone's = %+v", got)
+	}
+	if got := list("boss", ""); len(got) != 0 {
+		t.Errorf("boss's own = %+v", got)
+	}
+	wantStatus(t, internal(t, srv, "GET", "/admin/credentials?scope=all", "ada", ""), http.StatusForbidden)
+	wantStatus(t, internal(t, srv, "DELETE", "/admin/credentials/"+theirs, "ada", ""), http.StatusNotFound)
+	// Renewing would extend someone's access for them.
+	wantStatus(t, internal(t, srv, "POST", "/admin/credentials/"+mine+"/renew", "boss", ""), http.StatusNotFound)
+	wantStatus(t, internal(t, srv, "DELETE", "/admin/credentials/"+theirs, "boss", ""), http.StatusNoContent)
+}

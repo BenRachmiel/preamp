@@ -124,8 +124,8 @@ created the first time they sign in and is identified by the provider's permanen
 name loses nothing. Clients that sign in with a token or password use the user's name; API keys need no name.
 
 With `PREAMP_ADMINS` unset, everyone is an admin. Once it lists subjects, those are admins, and anyone new waits for
-one of them to approve their account. Admins scan the library and manage users (`/admin/users`); listeners only use
-it. A credential can also be limited to record no plays, or to change no stars, ratings or playlists. See
+one of them to approve their account. Admins scan the library, manage users (`/admin/users`) and can see and revoke
+anyone's credentials; listeners only use it. A credential can also be limited to record no plays, or to change no stars, ratings or playlists. See
 [docs/multi-user.md](docs/multi-user.md).
 
 ## Auth
