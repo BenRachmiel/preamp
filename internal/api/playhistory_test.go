@@ -78,8 +78,8 @@ func TestPlayHistoryHappyPath(t *testing.T) {
 	seedData(t, srv)
 
 	// Scrobble two songs via the Subsonic endpoint.
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1")
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s3")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&time=1700000000000")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s3&time=1700000001000")
 
 	w := bearerGet(t, srv, "/admin/playhistory", testCollectorToken)
 	if w.Code != http.StatusOK {
@@ -93,6 +93,9 @@ func TestPlayHistoryHappyPath(t *testing.T) {
 
 	// First entry should be s1 (Dancing Queen).
 	e := resp.Entries[0]
+	if e.User != "testuser" {
+		t.Errorf("entries[0].user = %q, want testuser", e.User)
+	}
 	if e.SongID != "s1" {
 		t.Errorf("entries[0].songId = %q, want s1", e.SongID)
 	}
@@ -123,8 +126,8 @@ func TestPlayHistoryPagination(t *testing.T) {
 	seedData(t, srv)
 
 	// Scrobble 5 times.
-	for range 5 {
-		getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1")
+	for i := range 5 {
+		getJSON(t, srv, fmt.Sprintf("/rest/scrobble?u=testuser&id=s1&time=%d", 1700000002000+i*1000))
 	}
 
 	// Page 1: limit=2, since=0.
@@ -210,7 +213,7 @@ func TestScrobbleNowPlayingIsNotAPlay(t *testing.T) {
 	// notification) and submission=true (the default) once the track counts.
 	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&submission=false")
 	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&submission=true")
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s3")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s3&time=1700000003000")
 
 	w := bearerGet(t, srv, "/admin/playhistory", testCollectorToken)
 	resp := decodeJSON[playHistoryResponse](t, w)

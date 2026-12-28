@@ -90,11 +90,11 @@ func annotate(t *testing.T, database *db.DB, id string) {
 	album := query(t, database, "SELECT album_id FROM song WHERE id = ?", id)
 	artist := query(t, database, "SELECT artist_id FROM song WHERE id = ?", id)
 	for _, it := range [][2]string{{id, "song"}, {album, "album"}, {artist, "artist"}} {
-		execSQL(t, database, "INSERT OR IGNORE INTO star (id, user_id, item_id, item_type) VALUES (?, 'u', ?, ?)", db.NewID(), it[0], it[1])
-		execSQL(t, database, "INSERT OR IGNORE INTO rating (user_id, item_id, rating) VALUES ('u', ?, 4)", it[0])
+		execSQL(t, database, "INSERT OR IGNORE INTO star (id, user_id, item_id, item_type) VALUES (?, 1, ?, ?)", db.NewID(), it[0], it[1])
+		execSQL(t, database, "INSERT OR IGNORE INTO rating (user_id, item_id, rating) VALUES (1, ?, 4)", it[0])
 	}
-	execSQL(t, database, "INSERT INTO play_history (id, song_id, user_id) VALUES (?, ?, 'u')", db.NewID(), id)
-	execSQL(t, database, "INSERT OR IGNORE INTO playlist (id, user_id, name) VALUES ('p', 'u', 'mix')")
+	execSQL(t, database, "INSERT INTO play_history (id, song_id, user_id) VALUES (?, ?, 1)", db.NewID(), id)
+	execSQL(t, database, "INSERT OR IGNORE INTO playlist (id, user_id, name) VALUES ('p', 1, 'mix')")
 	execSQL(t, database, "INSERT INTO playlist_song SELECT 'p', ?, COUNT(*) FROM playlist_song", id)
 }
 
@@ -195,8 +195,12 @@ func TestScanMoveIsNotGuessed(t *testing.T) {
 		if got := songID(t, database, root, "Y/LP/1.mp3"); got == id {
 			t.Error("different audio took over the old song")
 		}
-		if got := query(t, database, "SELECT COUNT(*) FROM play_history"); got != "0" {
-			t.Errorf("plays = %s, want 0", got)
+		// The play is kept for the song that went missing, not handed to the new one.
+		if got := query(t, database, "SELECT song_id FROM play_history"); got != id {
+			t.Errorf("play is of %q, want %q", got, id)
+		}
+		if got := query(t, database, "SELECT COUNT(*) FROM missing_song WHERE id = ?", id); got != "1" {
+			t.Errorf("missing songs = %s, want 1", got)
 		}
 	})
 
@@ -342,5 +346,29 @@ func TestScanRequestedWhileRunningScansAgain(t *testing.T) {
 	}
 	if sc.Scanning() || sc.Count() != 3 {
 		t.Errorf("scanning = %v, count = %d", sc.Scanning(), sc.Count())
+	}
+}
+
+func TestScanSongThatComesBackKeepsItsHistory(t *testing.T) {
+	root := t.TempDir()
+	sc, database := setupScanner(t, root)
+	writeSong(t, root, "X/LP/1.mp3", "A", "X", "LP", audio("a"))
+	writeSong(t, root, "X/LP/2.mp3", "B", "X", "LP", audio("b"))
+	run(t, sc)
+	id := songID(t, database, root, "X/LP/1.mp3")
+	annotate(t, database, id)
+
+	os.Remove(filepath.Join(root, "X/LP/1.mp3"))
+	run(t, sc)
+	run(t, sc)
+	writeSong(t, root, "X/LP/back.mp3", "A", "X", "LP", audio("a"))
+	run(t, sc)
+
+	if got := songID(t, database, root, "X/LP/back.mp3"); got != id {
+		t.Fatalf("song id = %q, want %q", got, id)
+	}
+	checkAnnotated(t, database, id)
+	if got := query(t, database, "SELECT COUNT(*) FROM missing_song"); got != "0" {
+		t.Errorf("missing songs = %s, want 0", got)
 	}
 }

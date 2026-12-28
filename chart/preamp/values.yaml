@@ -13,7 +13,11 @@ config:
   credentialTTL: "168h"
   collectorTokenEnabled: false  # set true + add PREAMP_COLLECTOR_TOKEN to secret
   listenbrainzEnabled: false    # set true + add PREAMP_LISTENBRAINZ_TOKEN to secret
-  listenbrainzUser: ""          # optional: only forward this Subsonic user's plays
+  listenbrainzUser: ""          # sign-in subject whose plays are forwarded; required with superadmins
+  superadmins: []               # sign-in subjects (OIDC sub) who decide who is an admin
+  open: false                   # without superadmins preamp only starts if true: everyone who signs in is one
+  scanExclude: []               # folders under musicDir not to index, such as a download inbox
+  mergeUsers: ""                # "from=to,from=to" by subject: merge users at startup
 
 # -- UI + oauth2-proxy sidecar (set enabled: false to disable the management UI)
 ui:
@@ -64,7 +68,6 @@ networkPolicy:
   # Empty: none. Add collectors of /admin/playhistory here.
   adminClients:
     - rig
-    - gain-downloader
   # Also deny with a CiliumNetworkPolicy. Needed on Cilium clusters where another
   # policy already allows all in-cluster traffic.
   ciliumDeny: false

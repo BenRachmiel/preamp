@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"crypto/md5"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -18,6 +17,7 @@ import (
 	"zombiezen.com/go/sqlite/sqlitex"
 
 	"github.com/BenRachmiel/preamp/internal/auth"
+	"github.com/BenRachmiel/preamp/internal/db"
 )
 
 const (
@@ -28,9 +28,9 @@ const (
 
 // apiKeyCacheEntry holds the result of a bcrypt API key match.
 type apiKeyCacheEntry struct {
-	username string
-	strong   bool
-	expiry   time.Time
+	credentialID string
+	strong       bool
+	expiry       time.Time
 }
 
 type failureEntry struct {
@@ -89,32 +89,9 @@ func (s *Server) admitAuth(w http.ResponseWriter, r *http.Request, strong bool, 
 	return false
 }
 
-type contextKey string
-
-const usernameKey contextKey = "username"
-
-// usernameFromRequest returns the authenticated username from context,
-// falling back to the "u" query param (for auth-disabled mode).
-func usernameFromRequest(r *http.Request) string {
-	if u, ok := r.Context().Value(usernameKey).(string); ok && u != "" {
-		return u
-	}
-	return r.FormValue("u")
-}
-
-// requireUsername returns the authenticated username. Use at the top of per-user handlers.
-func requireUsername(r *http.Request) (string, error) {
-	u := usernameFromRequest(r)
-	if u == "" {
-		return "", &apiError{10, "missing parameter: u"}
-	}
-	return u, nil
-}
-
 // credential holds a row from the credential table.
 type credential struct {
 	id                string
-	username          string
 	hashedAPIKey      []byte
 	encryptedPassword []byte
 	legacyAuth        bool
@@ -128,8 +105,14 @@ func (c credential) strong() bool { return !strings.HasPrefix(c.id, auth.DevCred
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.AuthDisabled {
-			if u := r.FormValue("u"); u != "" {
-				r = r.WithContext(context.WithValue(r.Context(), usernameKey, u))
+			if name := r.FormValue("u"); name != "" {
+				u, err := s.db.SignIn(name, name, "", db.Access{})
+				if err != nil {
+					s.log.Error("signing in", "err", err)
+					writeError(w, r, 0, "internal error")
+					return
+				}
+				r = withPrincipal(r, s.newPrincipal(u))
 			}
 			next.ServeHTTP(w, r)
 			return
@@ -137,12 +120,11 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 
 		// apiKey auth: no u= required, checked against all non-expired credentials.
 		if apiKey := r.FormValue("apiKey"); apiKey != "" {
-			username, strong, err := s.authenticateAPIKey(apiKey)
+			p, strong, err := s.authenticateAPIKey(apiKey)
 			if !s.admitAuth(w, r, strong, err) {
 				return
 			}
-			r = r.WithContext(context.WithValue(r.Context(), usernameKey, username))
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, withPrincipal(r, p))
 			return
 		}
 
@@ -152,14 +134,12 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		authedReq := r.WithContext(context.WithValue(r.Context(), usernameKey, username))
-
 		// Token auth: t=md5(password+salt), s=salt
 		if token := r.FormValue("t"); token != "" {
 			salt := r.FormValue("s")
-			strong, err := s.authenticateToken(username, token, salt)
+			p, strong, err := s.authenticateToken(username, token, salt)
 			if s.admitAuth(w, r, strong, err) {
-				next.ServeHTTP(w, authedReq)
+				next.ServeHTTP(w, withPrincipal(r, p))
 			}
 			return
 		}
@@ -175,9 +155,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 				}
 				plain = string(decoded)
 			}
-			strong, err := s.authenticateLegacy(username, plain)
+			p, strong, err := s.authenticateLegacy(username, plain)
 			if s.admitAuth(w, r, strong, err) {
-				next.ServeHTTP(w, authedReq)
+				next.ServeHTTP(w, withPrincipal(r, p))
 			}
 			return
 		}
@@ -186,24 +166,65 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// authenticateAPIKey checks the provided key against all non-expired
-// credentials and returns the username of the matching one. Keys are looked up
-// by digest. Credentials without one (the dev credential, and those minted
-// before the digest was stored) need a bcrypt scan; scans run one at a time so
-// that bad keys cannot use up the CPU, and matches are cached by sha256(apiKey)
-// for up to apiKeyCacheTTL.
-func (s *Server) authenticateAPIKey(apiKey string) (username string, strong bool, err error) {
+// principalFor is the user of a credential that is still good: not expired, and
+// of someone who is active. It is looked up on every request, so revoking a
+// credential or disabling a user takes effect at once.
+func (s *Server) principalFor(credentialID string) (*principal, error) {
+	conn, put, err := s.db.ReadConn()
+	if err != nil {
+		return nil, err
+	}
+	defer put()
+
+	var userID int64
+	var noHistory, readOnly bool
+	err = sqlitex.ExecuteTransient(conn,
+		`SELECT user_id, no_history, read_only FROM credential
+		 WHERE id = ? AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%S', 'now'))`,
+		&sqlitex.ExecOptions{
+			Args: []any{credentialID},
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				userID, noHistory, readOnly = stmt.ColumnInt64(0), stmt.ColumnInt(1) == 1, stmt.ColumnInt(2) == 1
+				return nil
+			},
+		})
+	if err != nil {
+		return nil, err
+	}
+	u, err := db.OneUser(conn, "WHERE id = ?", userID)
+	if err != nil {
+		return nil, err
+	}
+	if !s.access().Active(u) {
+		return nil, fmt.Errorf("account of %q is %s", u.Name, u.Status)
+	}
+	p := s.newPrincipal(u)
+	p.NoHistory, p.ReadOnly = noHistory, readOnly
+	return p, nil
+}
+
+// authenticateAPIKey finds whose credential the key is. Keys are looked up by
+// digest. Credentials without one (the dev credential, and those minted before
+// the digest was stored) need a bcrypt scan; scans run one at a time so that bad
+// keys cannot use up the CPU, and matches are cached by sha256(apiKey) for up to
+// apiKeyCacheTTL.
+func (s *Server) authenticateAPIKey(apiKey string) (p *principal, strong bool, err error) {
 	digest := auth.KeyDigest(apiKey)
-	username, ok, err := s.lookupKeyDigest(digest)
-	if err != nil || ok {
-		return username, ok, err
+	id, err := s.lookupKeyDigest(digest)
+	if err != nil {
+		return nil, false, err
+	}
+	if id != "" {
+		p, err = s.principalFor(id)
+		return p, err == nil, err
 	}
 
 	cacheKey := [sha256.Size]byte(digest)
 	if val, ok := s.apiKeyCache.Load(cacheKey); ok {
 		entry := val.(*apiKeyCacheEntry)
 		if time.Now().Before(entry.expiry) {
-			return entry.username, entry.strong, nil
+			p, err = s.principalFor(entry.credentialID)
+			return p, err == nil && entry.strong, err
 		}
 		s.apiKeyCache.Delete(cacheKey)
 	}
@@ -213,85 +234,68 @@ func (s *Server) authenticateAPIKey(apiKey string) (username string, strong bool
 
 	creds, err := s.loadUndigestedCredentials()
 	if err != nil {
-		return "", false, err
+		return nil, false, err
 	}
 	for _, c := range creds {
 		if bcrypt.CompareHashAndPassword(c.hashedAPIKey, []byte(apiKey)) == nil {
 			s.apiKeyCache.Store(cacheKey, &apiKeyCacheEntry{
-				username: c.username,
-				strong:   c.strong(),
-				expiry:   time.Now().Add(apiKeyCacheTTL),
+				credentialID: c.id,
+				strong:       c.strong(),
+				expiry:       time.Now().Add(apiKeyCacheTTL),
 			})
-			return c.username, c.strong(), nil
+			p, err = s.principalFor(c.id)
+			return p, err == nil && c.strong(), err
 		}
 	}
-	return "", false, fmt.Errorf("no matching credential")
+	return nil, false, fmt.Errorf("no matching credential")
 }
 
-// lookupKeyDigest finds the non-expired credential with the given key digest.
-func (s *Server) lookupKeyDigest(digest []byte) (username string, ok bool, err error) {
+// lookupKeyDigest is the id of the credential with this key digest, if any.
+func (s *Server) lookupKeyDigest(digest []byte) (id string, err error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	defer put()
 
-	err = sqlitex.ExecuteTransient(conn,
-		`SELECT username FROM credential
-		 WHERE api_key_digest = ? AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%S', 'now'))`,
+	err = sqlitex.ExecuteTransient(conn, `SELECT id FROM credential WHERE api_key_digest = ?`,
 		&sqlitex.ExecOptions{
-			Args: []any{digest},
-			ResultFunc: func(stmt *sqlite.Stmt) error {
-				username, ok = stmt.ColumnText(0), true
-				return nil
-			},
+			Args:       []any{digest},
+			ResultFunc: func(stmt *sqlite.Stmt) error { id = stmt.ColumnText(0); return nil },
 		})
-	return username, ok, err
+	return id, err
 }
 
-// flushAPIKeyCache clears all cached API key entries.
-func (s *Server) flushAPIKeyCache() {
-	s.apiKeyCache.Range(func(key, _ any) bool {
-		s.apiKeyCache.Delete(key)
-		return true
+// authenticatePassword tries the user's legacy credentials until matches accepts
+// one's password.
+func (s *Server) authenticatePassword(name string, matches func(password string) bool) (p *principal, strong bool, err error) {
+	creds, err := s.loadLegacyCredentials(name)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, c := range creds {
+		password, err := auth.DecryptPassword(s.cfg.EncryptionKey, c.encryptedPassword)
+		if err != nil {
+			continue
+		}
+		if matches(password) {
+			p, err = s.principalFor(c.id)
+			return p, err == nil && c.strong(), err
+		}
+	}
+	return nil, false, fmt.Errorf("no matching credential")
+}
+
+// authenticateToken checks token auth: the token is md5(password+salt).
+func (s *Server) authenticateToken(name, token, salt string) (*principal, bool, error) {
+	return s.authenticatePassword(name, func(password string) bool {
+		return subtle.ConstantTimeCompare([]byte(strings.ToLower(token)), []byte(md5Hex(password+salt))) == 1
 	})
 }
 
-// authenticateToken checks token auth against legacy-enabled credentials for the user.
-func (s *Server) authenticateToken(username, token, salt string) (strong bool, err error) {
-	creds, err := s.loadLegacyCredentials(username)
-	if err != nil {
-		return false, err
-	}
-	for _, c := range creds {
-		password, err := auth.DecryptPassword(s.cfg.EncryptionKey, c.encryptedPassword)
-		if err != nil {
-			continue
-		}
-		expected := md5Hex(password + salt)
-		if subtle.ConstantTimeCompare([]byte(strings.ToLower(token)), []byte(strings.ToLower(expected))) == 1 {
-			return c.strong(), nil
-		}
-	}
-	return false, fmt.Errorf("no matching credential")
-}
-
-// authenticateLegacy checks plaintext password against legacy-enabled credentials.
-func (s *Server) authenticateLegacy(username, plain string) (strong bool, err error) {
-	creds, err := s.loadLegacyCredentials(username)
-	if err != nil {
-		return false, err
-	}
-	for _, c := range creds {
-		password, err := auth.DecryptPassword(s.cfg.EncryptionKey, c.encryptedPassword)
-		if err != nil {
-			continue
-		}
-		if plain == password {
-			return c.strong(), nil
-		}
-	}
-	return false, fmt.Errorf("no matching credential")
+// authenticateLegacy checks plaintext password auth.
+func (s *Server) authenticateLegacy(name, plain string) (*principal, bool, error) {
+	return s.authenticatePassword(name, func(password string) bool { return plain == password })
 }
 
 // loadUndigestedCredentials loads the non-expired credentials that have no key
@@ -305,16 +309,15 @@ func (s *Server) loadUndigestedCredentials() ([]credential, error) {
 
 	var creds []credential
 	err = sqlitex.ExecuteTransient(conn,
-		`SELECT id, username, hashed_api_key FROM credential
+		`SELECT id, hashed_api_key FROM credential
 		 WHERE api_key_digest IS NULL AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%S', 'now'))`,
 		&sqlitex.ExecOptions{
 			ResultFunc: func(stmt *sqlite.Stmt) error {
-				n := stmt.ColumnLen(2)
+				n := stmt.ColumnLen(1)
 				hash := make([]byte, n)
-				stmt.ColumnBytes(2, hash)
+				stmt.ColumnBytes(1, hash)
 				creds = append(creds, credential{
 					id:           stmt.ColumnText(0),
-					username:     stmt.ColumnText(1),
 					hashedAPIKey: hash,
 				})
 				return nil
@@ -330,7 +333,7 @@ func (s *Server) loadUndigestedCredentials() ([]credential, error) {
 }
 
 // loadLegacyCredentials loads non-expired, legacy-auth-enabled credentials for a user.
-func (s *Server) loadLegacyCredentials(username string) ([]credential, error) {
+func (s *Server) loadLegacyCredentials(name string) ([]credential, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
 		return nil, err
@@ -340,10 +343,10 @@ func (s *Server) loadLegacyCredentials(username string) ([]credential, error) {
 	var creds []credential
 	err = sqlitex.ExecuteTransient(conn,
 		`SELECT id, encrypted_password FROM credential
-		 WHERE username = ? AND legacy_auth = 1 AND encrypted_password IS NOT NULL
+		 WHERE user_id IN (SELECT id FROM user WHERE name = ?1 OR subject = ?1) AND legacy_auth = 1 AND encrypted_password IS NOT NULL
 		   AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%S', 'now'))`,
 		&sqlitex.ExecOptions{
-			Args: []any{username},
+			Args: []any{name},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				n := stmt.ColumnLen(1)
 				enc := make([]byte, n)
@@ -359,7 +362,7 @@ func (s *Server) loadLegacyCredentials(username string) ([]credential, error) {
 		return nil, err
 	}
 	if len(creds) == 0 {
-		return nil, fmt.Errorf("no legacy credentials for user %q", username)
+		return nil, fmt.Errorf("no legacy credentials for user %q", name)
 	}
 	return creds, nil
 }

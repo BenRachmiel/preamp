@@ -31,12 +31,12 @@ func TestSecretAuthValidLogin(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
 
-	username, err := auth.CallbackHandler(w, req)
+	who, err := auth.CallbackHandler(w, req)
 	if err != nil {
 		t.Fatalf("CallbackHandler: %v", err)
 	}
-	if username != "admin" {
-		t.Errorf("username = %q, want admin", username)
+	if who.Name != "admin" || who.Subject != "admin" {
+		t.Errorf("identity = %+v, want admin", who)
 	}
 }
 

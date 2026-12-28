@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"math/rand/v2"
-	"strings"
 
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
@@ -68,37 +66,8 @@ func (db *DB) init() error {
 		}
 	}
 
-	if err := sqlitex.ExecuteScript(conn, schema, nil); err != nil {
+	if err := migrate(conn); err != nil {
 		return err
-	}
-
-	// Idempotent column migrations — SQLite has no ADD COLUMN IF NOT EXISTS.
-	// Only ignore "duplicate column name" errors; propagate anything else.
-	for _, col := range []string{
-		"song ADD COLUMN file_mtime INTEGER NOT NULL DEFAULT 0",
-		"song ADD COLUMN rg_track_gain REAL",
-		"song ADD COLUMN rg_track_peak REAL",
-		"song ADD COLUMN rg_album_gain REAL",
-		"song ADD COLUMN rg_album_peak REAL",
-		"credential ADD COLUMN api_key_digest BLOB",
-		"song ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''",
-		"artist ADD COLUMN cover_art TEXT",
-		"song ADD COLUMN lyrics TEXT",
-	} {
-		if err := sqlitex.ExecuteTransient(conn, "ALTER TABLE "+col, nil); err != nil &&
-			!strings.Contains(err.Error(), "duplicate column name") {
-			return fmt.Errorf("migration %q: %w", col, err)
-		}
-	}
-
-	// Indexes on migrated columns cannot live in schema, which runs first.
-	if err := sqlitex.ExecuteTransient(conn,
-		"CREATE INDEX IF NOT EXISTS idx_credential_key_digest ON credential(api_key_digest)", nil); err != nil {
-		return fmt.Errorf("indexing key digest: %w", err)
-	}
-
-	if err := migratePlayHistory(conn); err != nil {
-		return fmt.Errorf("migrating play history: %w", err)
 	}
 
 	if err := upgradeIndex(conn); err != nil {
@@ -120,42 +89,6 @@ func (db *DB) init() error {
 	}
 
 	return nil
-}
-
-// migratePlayHistory rebuilds a play_history table whose rowids could be reused,
-// keeping every rowid. Numbering resumes after the ListenBrainz cursor, which may
-// already be past the newest remaining play.
-func migratePlayHistory(conn *sqlite.Conn) (err error) {
-	var done bool
-	if err := sqlitex.ExecuteTransient(conn,
-		"SELECT 1 FROM sqlite_master WHERE name = 'play_history' AND sql LIKE '%AUTOINCREMENT%'",
-		&sqlitex.ExecOptions{ResultFunc: func(*sqlite.Stmt) error { done = true; return nil }}); err != nil {
-		return err
-	}
-	if done {
-		return nil
-	}
-
-	// Copying must not fail on a play whose song is already missing.
-	if err := sqlitex.ExecuteTransient(conn, "PRAGMA foreign_keys = OFF", nil); err != nil {
-		return err
-	}
-	defer func() {
-		err = errors.Join(err, sqlitex.ExecuteTransient(conn, "PRAGMA foreign_keys = ON", nil))
-	}()
-
-	// ExecuteScript is atomic. Dropping the old table drops its indexes, so
-	// playHistory runs again to create them.
-	return sqlitex.ExecuteScript(conn, `
-		ALTER TABLE play_history RENAME TO play_history_old;`+playHistory+`
-		INSERT INTO play_history (seq, id, song_id, user_id, played_at)
-			SELECT rowid, id, song_id, user_id, played_at FROM play_history_old;
-		DROP TABLE play_history_old;`+playHistory+`
-		DELETE FROM sqlite_sequence WHERE name = 'play_history';
-		INSERT INTO sqlite_sequence (name, seq) SELECT 'play_history', MAX(
-			COALESCE((SELECT MAX(seq) FROM play_history), 0),
-			COALESCE((SELECT last_rowid FROM listenbrainz_cursor), 0));
-	`, nil)
 }
 
 // readerVersion is bumped when the tag reader starts reading existing files

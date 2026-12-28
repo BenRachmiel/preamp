@@ -14,6 +14,7 @@ import (
 // addPlayAt records a play of songID at the given instant, bypassing the scrobble handler.
 func addPlayAt(t *testing.T, srv *Server, songID, user string, at time.Time) {
 	t.Helper()
+	owner := uid(t, srv, user)
 	conn, put, err := srv.db.WriteConn()
 	if err != nil {
 		t.Fatalf("WriteConn: %v", err)
@@ -21,7 +22,7 @@ func addPlayAt(t *testing.T, srv *Server, songID, user string, at time.Time) {
 	defer put()
 	if err := sqlitex.ExecuteTransient(conn,
 		`INSERT INTO play_history (id, song_id, user_id, played_at) VALUES (?, ?, ?, ?)`,
-		&sqlitex.ExecOptions{Args: []any{db.NewID(), songID, user, at.UTC().Format("2006-01-02T15:04:05")}}); err != nil {
+		&sqlitex.ExecOptions{Args: []any{db.NewID(), songID, owner, at.UTC().Format("2006-01-02T15:04:05")}}); err != nil {
 		t.Fatalf("insert play: %v", err)
 	}
 }
@@ -39,10 +40,10 @@ func TestListeningTotalsAndRankings(t *testing.T) {
 	srv := testServer(t)
 	seedData(t, srv)
 	now := time.Now()
-	for range 3 {
-		addPlayAt(t, srv, "s1", "alice", now.Add(-2*time.Hour)) // Dancing Queen, Pop, 231 s
+	for i := range 3 {
+		addPlayAt(t, srv, "s1", "alice", now.Add(-2*time.Hour-time.Duration(i)*time.Second)) // Dancing Queen, Pop, 231 s
 	}
-	addPlayAt(t, srv, "s2", "bob", now.Add(-26*time.Hour))   // Waterloo, Pop, 249 s
+	addPlayAt(t, srv, "s2", "alice", now.Add(-26*time.Hour)) // Waterloo, Pop, 249 s
 	addPlayAt(t, srv, "s3", "alice", now.Add(-50*time.Hour)) // Buddy Holly, Rock, 300 s
 	addPlayAt(t, srv, "s3", "alice", now.Add(-51*time.Hour))
 	addPlayAt(t, srv, "s1", "alice", now.Add(-40*24*time.Hour)) // outside 7d
@@ -67,6 +68,28 @@ func TestListeningTotalsAndRankings(t *testing.T) {
 	}
 	if len(r.Genres) != 2 || r.Genres[0].Name != "Pop" || r.Genres[0].Plays != 4 || r.Genres[1].Name != "Rock" || r.Genres[1].Plays != 2 {
 		t.Errorf("genres = %+v", r.Genres)
+	}
+}
+
+func TestListeningCountsOnlyTheCallersPlays(t *testing.T) {
+	srv := testServer(t)
+	seedData(t, srv)
+	now := time.Now()
+	addPlayAt(t, srv, "s1", "alice", now.Add(-time.Hour))
+	addPlayAt(t, srv, "s3", "bob", now.Add(-time.Hour))
+	addPlayAt(t, srv, "s3", "bob", now.Add(-400*24*time.Hour)) // would stretch "all"
+
+	for _, rng := range []string{"7d", "all"} {
+		r := listening(t, srv, "range="+rng+"&tz=0")
+		if r.Totals.Plays != 1 || len(r.TopSongs) != 1 || len(r.TopArtists) != 1 || len(r.TopAlbums) != 1 || len(r.Genres) != 1 {
+			t.Errorf("range %s: %+v", rng, r)
+		}
+		if r.TopArtists[0].Name != "ABBA" || r.TopArtists[0].AlbumID != "alb1" {
+			t.Errorf("range %s: topArtists = %+v", rng, r.TopArtists)
+		}
+	}
+	if r := listening(t, srv, "range=all&tz=0"); len(r.Series) != 1 {
+		t.Errorf("series starts before the caller's first play: %+v", r.Series)
 	}
 }
 

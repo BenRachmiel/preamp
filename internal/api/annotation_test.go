@@ -208,7 +208,7 @@ func TestScrobbleSong(t *testing.T) {
 	srv := testServer(t)
 	seedData(t, srv)
 
-	resp := getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1")
+	resp := getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&time=1700000000000")
 	if resp["status"] != "ok" {
 		t.Errorf("status = %v, want ok", resp["status"])
 	}
@@ -231,10 +231,10 @@ func TestScrobbleMultiple(t *testing.T) {
 	seedData(t, srv)
 
 	// Scrobble s1 three times, s3 once.
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1")
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1")
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1")
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s3")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&time=1700000001000")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&time=1700000002000")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&time=1700000003000")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s3&time=1700000004000")
 
 	// Frequent should rank Gold (3 plays) above Blue Album (1 play).
 	freq := getJSON(t, srv, "/rest/getAlbumList2?type=frequent&u=testuser")

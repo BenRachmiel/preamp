@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -178,6 +179,7 @@ func TestLoadEncryptionKeyValid16Bytes(t *testing.T) {
 	t.Setenv("PREAMP_DATA_DIR", filepath.Join(t.TempDir(), "data"))
 	t.Setenv("PREAMP_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef") // 16 bytes
 	t.Setenv("PREAMP_NO_AUTH", "")
+	t.Setenv("PREAMP_OPEN", "1")
 
 	_, err := Load()
 	if err != nil {
@@ -190,9 +192,52 @@ func TestLoadEncryptionKeyValid32Bytes(t *testing.T) {
 	t.Setenv("PREAMP_DATA_DIR", filepath.Join(t.TempDir(), "data"))
 	t.Setenv("PREAMP_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef") // 32 bytes
 	t.Setenv("PREAMP_NO_AUTH", "")
+	t.Setenv("PREAMP_OPEN", "1")
 
 	_, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+}
+
+func TestParseMerges(t *testing.T) {
+	got, err := parseMerges("rig=Alice, abc=Alice")
+	if want := []UserMerge{{"rig", "Alice"}, {"abc", "Alice"}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v, %v; want %v", got, err, want)
+	}
+	if got, err := parseMerges(""); err != nil || got != nil {
+		t.Errorf("empty: got %v, %v", got, err)
+	}
+	for _, spec := range []string{"rig", "=a", "a=", "a=a", "a=b,b=c", "a=b,"} {
+		if _, err := parseMerges(spec); err == nil {
+			t.Errorf("%q should be rejected", spec)
+		}
+	}
+}
+
+func TestLoadWillNotOpenByAccident(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		ok   bool
+	}{
+		{"nobody in charge", nil, false},
+		{"open on request", map[string]string{"PREAMP_OPEN": "1"}, true},
+		{"superadmins", map[string]string{"PREAMP_SUPERADMINS": "a, b"}, true},
+		{"token for whose plays?", map[string]string{"PREAMP_SUPERADMINS": "a", "PREAMP_LISTENBRAINZ_TOKEN": "t"}, false},
+		{"token and user", map[string]string{"PREAMP_SUPERADMINS": "a", "PREAMP_LISTENBRAINZ_TOKEN": "t", "PREAMP_LISTENBRAINZ_USER": "a"}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("PREAMP_MUSIC_DIR", t.TempDir())
+			t.Setenv("PREAMP_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+			t.Setenv("PREAMP_ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+			for _, name := range []string{"PREAMP_NO_AUTH", "PREAMP_OPEN", "PREAMP_SUPERADMINS", "PREAMP_LISTENBRAINZ_TOKEN", "PREAMP_LISTENBRAINZ_USER"} {
+				t.Setenv(name, c.env[name])
+			}
+			if _, err := Load(); (err == nil) != c.ok {
+				t.Errorf("err = %v, want ok = %v", err, c.ok)
+			}
+		})
 	}
 }

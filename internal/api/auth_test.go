@@ -123,7 +123,7 @@ func TestAuthExpiredCredential(t *testing.T) {
 		t.Fatalf("WriteConn: %v", err)
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`UPDATE credential SET expires_at = '2020-01-01T00:00:00' WHERE username = 'alice'`, nil)
+		`UPDATE credential SET expires_at = '2020-01-01T00:00:00' WHERE user_id = (SELECT id FROM user WHERE name = 'alice')`, nil)
 	put()
 	if err != nil {
 		t.Fatalf("update credential: %v", err)
@@ -423,7 +423,7 @@ func TestAuthAPIKeyExpired(t *testing.T) {
 		t.Fatalf("WriteConn: %v", err)
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`UPDATE credential SET expires_at = '2020-01-01T00:00:00' WHERE username = 'alice'`, nil)
+		`UPDATE credential SET expires_at = '2020-01-01T00:00:00' WHERE user_id = (SELECT id FROM user WHERE name = 'alice')`, nil)
 	put()
 	if err != nil {
 		t.Fatalf("update credential: %v", err)
@@ -488,7 +488,7 @@ func TestAuthExpiredAmongMultiple(t *testing.T) {
 	}
 	err = sqlitex.ExecuteTransient(conn,
 		`UPDATE credential SET expires_at = '2020-01-01T00:00:00'
-		 WHERE username = 'alice' AND id = (SELECT id FROM credential WHERE username = 'alice' LIMIT 1)`, nil)
+		 WHERE user_id = (SELECT id FROM user WHERE name = 'alice') AND id = (SELECT id FROM credential WHERE user_id = (SELECT id FROM user WHERE name = 'alice') LIMIT 1)`, nil)
 	put()
 	if err != nil {
 		t.Fatalf("update: %v", err)
@@ -560,7 +560,7 @@ func TestAuthAllCredentialsExpired(t *testing.T) {
 		t.Fatalf("WriteConn: %v", err)
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`UPDATE credential SET expires_at = '2020-01-01T00:00:00' WHERE username = 'alice'`, nil)
+		`UPDATE credential SET expires_at = '2020-01-01T00:00:00' WHERE user_id = (SELECT id FROM user WHERE name = 'alice')`, nil)
 	put()
 	if err != nil {
 		t.Fatalf("update: %v", err)

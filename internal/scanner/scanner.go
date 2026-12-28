@@ -37,6 +37,9 @@ type Scanner struct {
 	scanning atomic.Bool
 	count    atomic.Int64
 
+	// Exclude lists folders, relative to the music folder, that are not indexed.
+	Exclude []string
+
 	mu     sync.Mutex // guards the start and end of a scan, and rescan
 	rescan bool       // a scan was requested while one was running
 
@@ -226,6 +229,9 @@ func (s *Scanner) scan() error {
 			unreadable = append(unreadable, path)
 			return nil
 		}
+		if d.IsDir() && s.excluded(path) {
+			return filepath.SkipDir
+		}
 		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
@@ -310,10 +316,16 @@ func (s *Scanner) scan() error {
 	for path, row := range moves {
 		knownFiles[path] = row
 	}
+	if err := s.reviveMissing(added, moves); err != nil {
+		return fmt.Errorf("looking for songs that came back: %w", err)
+	}
 	for chunk := range slices.Chunk(added, batchSize) {
 		if err := s.insertBatch(chunk, knownFiles, changes); err != nil {
 			return fmt.Errorf("inserting new tracks: %w", err)
 		}
+	}
+	if err := s.forgetRevived(); err != nil {
+		return fmt.Errorf("forgetting songs that came back: %w", err)
 	}
 	if len(moves) > 0 {
 		s.log.Info("kept moved tracks", "count", len(moves))
@@ -404,6 +416,7 @@ type trackInfo struct {
 	duration    int    // seconds
 	bitrate     int    // kbps
 	fingerprint string
+	id          string // of the missing song this is; empty for any other
 }
 
 func readTrack(path, ext, contentType string, log *slog.Logger) (info trackInfo, err error) {
@@ -577,7 +590,8 @@ func (s *Scanner) upsertArtist(conn *sqlite.Conn, name string) (string, error) {
 	id := db.NewID()
 	var resultID string
 	err := sqlitex.ExecuteTransient(conn, `
-		INSERT INTO artist (id, name) VALUES (?, ?)
+		INSERT INTO artist (id, name) VALUES (
+			COALESCE((SELECT id FROM missing_group WHERE artist_id = '' AND name = ?2), ?1), ?2)
 		ON CONFLICT(name) DO UPDATE SET name = name
 		RETURNING id
 	`, &sqlitex.ExecOptions{
@@ -594,7 +608,8 @@ func (s *Scanner) upsertAlbum(conn *sqlite.Conn, artistID, name string, year int
 	id := db.NewID()
 	var resultID string
 	err := sqlitex.ExecuteTransient(conn, `
-		INSERT INTO album (id, artist_id, name, year, genre) VALUES (?, ?, ?, ?, ?)
+		INSERT INTO album (id, artist_id, name, year, genre) VALUES (
+			COALESCE((SELECT id FROM missing_group WHERE artist_id = ?2 AND name = ?3), ?1), ?2, ?3, ?4, ?5)
 		ON CONFLICT(artist_id, name) DO UPDATE SET year = excluded.year, genre = excluded.genre
 		RETURNING id
 	`, &sqlitex.ExecOptions{
@@ -608,7 +623,10 @@ func (s *Scanner) upsertAlbum(conn *sqlite.Conn, artistID, name string, year int
 }
 
 func (s *Scanner) upsertSong(conn *sqlite.Conn, t trackInfo, artistID, albumID string) error {
-	id := db.NewID()
+	id := t.id
+	if id == "" {
+		id = db.NewID()
+	}
 	return sqlitex.ExecuteTransient(conn, `
 		INSERT INTO song (id, album_id, artist_id, title, track, disc, year, genre,
 		                   duration, size, suffix, bitrate, content_type, path, file_mtime,
@@ -652,8 +670,9 @@ func (s *Scanner) updateAlbumStats(conn *sqlite.Conn) error {
 	`, nil)
 }
 
-// deleteSongs removes songs (and related play_history, star, playlist_song rows)
-// for paths that no longer exist on disk. Batches in chunks of 500.
+// deleteSongs removes songs for paths that no longer exist on disk. Plays, stars
+// and playlist entries stay, and such a song is remembered in missing_song so
+// that they apply again if its audio returns. Batches in chunks of 500.
 func (s *Scanner) deleteSongs(paths []string) error {
 	conn, put, err := s.db.WriteConn()
 	if err != nil {
@@ -707,11 +726,16 @@ func (s *Scanner) deleteSongs(paths []string) error {
 			}
 
 			for _, q := range []string{
-				`DELETE FROM play_history WHERE song_id IN (` + idPlaceholders + `)`,
-				`DELETE FROM star WHERE item_id IN (` + idPlaceholders + `) AND item_type = 'song'`,
+				`INSERT OR REPLACE INTO missing_song (id, fingerprint, path, title, artist, album)
+				 SELECT s.id, s.fingerprint, s.path, s.title, a.name, al.name
+				 FROM song s JOIN artist a ON a.id = s.artist_id JOIN album al ON al.id = s.album_id
+				 WHERE s.id IN (` + idPlaceholders + `) AND (
+				       EXISTS (SELECT 1 FROM play_history WHERE song_id = s.id)
+				    OR EXISTS (SELECT 1 FROM star WHERE item_id = s.id)
+				    OR EXISTS (SELECT 1 FROM rating WHERE item_id = s.id)
+				    OR EXISTS (SELECT 1 FROM playlist_song WHERE song_id = s.id))`,
 				`UPDATE playlist SET updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now')
 				 WHERE id IN (SELECT playlist_id FROM playlist_song WHERE song_id IN (` + idPlaceholders + `))`,
-				`DELETE FROM playlist_song WHERE song_id IN (` + idPlaceholders + `)`,
 			} {
 				if err = sqlitex.ExecuteTransient(conn, q, &sqlitex.ExecOptions{Args: idArgs}); err != nil {
 					endFn(&err)
@@ -737,6 +761,11 @@ func (s *Scanner) deleteSongs(paths []string) error {
 	return nil
 }
 
+func (s *Scanner) excluded(path string) bool {
+	rel, err := filepath.Rel(s.musicDir, path)
+	return err == nil && slices.Contains(s.Exclude, rel)
+}
+
 // deleteOrphans removes albums with no songs, and artists with neither songs nor albums.
 func (s *Scanner) deleteOrphans(conn *sqlite.Conn, changes remap) (err error) {
 	endFn, err := sqlitex.ImmediateTransaction(conn)
@@ -747,6 +776,21 @@ func (s *Scanner) deleteOrphans(conn *sqlite.Conn, changes remap) (err error) {
 
 	if err := carryAnnotations(conn, changes); err != nil {
 		return fmt.Errorf("carrying stars and ratings: %w", err)
+	}
+	// Remember the ids of those that are starred or rated, for when they return.
+	const annotated = `(EXISTS (SELECT 1 FROM star WHERE item_id = x.id) OR EXISTS (SELECT 1 FROM rating WHERE item_id = x.id))`
+	for _, query := range []string{
+		`INSERT OR REPLACE INTO missing_group (id, artist_id, name) SELECT id, artist_id, name FROM album x
+		 WHERE id NOT IN (SELECT album_id FROM song) AND ` + annotated,
+		`INSERT OR REPLACE INTO missing_group (id, artist_id, name) SELECT id, '', name FROM artist x
+		 WHERE id NOT IN (SELECT artist_id FROM song)
+		   AND id NOT IN (SELECT artist_id FROM album WHERE id IN (SELECT album_id FROM song))
+		   -- A remembered album is found again by its artist's id.
+		   AND (id IN (SELECT artist_id FROM missing_group) OR ` + annotated + `)`,
+	} {
+		if err := sqlitex.ExecuteTransient(conn, query, nil); err != nil {
+			return err
+		}
 	}
 	if err := sqlitex.ExecuteTransient(conn,
 		`DELETE FROM album WHERE id NOT IN (SELECT DISTINCT album_id FROM song)`, nil); err != nil {

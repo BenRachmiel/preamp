@@ -312,29 +312,24 @@ func TestReaderUpgradeForcesReread(t *testing.T) {
 
 func TestMigrationAddsReplayGainColumns(t *testing.T) {
 	dbPath := t.TempDir() + "/test.db"
+	old, err := sqlite.OpenConn(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The song table from before ReplayGain.
+	err = sqlitex.ExecuteScript(old, `CREATE TABLE song (id TEXT PRIMARY KEY, album_id TEXT NOT NULL,
+		artist_id TEXT NOT NULL, title TEXT NOT NULL, genre TEXT, path TEXT NOT NULL UNIQUE)`, nil)
+	old.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	database, err := Open(dbPath)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	conn, put, err := database.WriteConn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Roll the table back to its shape before ReplayGain.
-	for _, col := range []string{"rg_track_gain", "rg_track_peak", "rg_album_gain", "rg_album_peak"} {
-		if err := sqlitex.ExecuteTransient(conn, "ALTER TABLE song DROP COLUMN "+col, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	put()
-	database.Close()
-
-	database, err = Open(dbPath)
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
 	defer database.Close()
-	conn, put, err = database.ReadConn()
+	conn, put, err := database.ReadConn()
 	if err != nil {
 		t.Fatal(err)
 	}

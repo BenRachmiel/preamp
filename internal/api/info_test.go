@@ -57,10 +57,10 @@ func TestGetTopSongs(t *testing.T) {
 	seedData(t, srv)
 
 	// Scrobble s1 three times, s2 once.
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1")
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1")
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1")
-	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s2")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&time=1700000000000")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&time=1700000001000")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s1&time=1700000002000")
+	getJSON(t, srv, "/rest/scrobble?u=testuser&id=s2&time=1700000003000")
 
 	resp := getJSON(t, srv, "/rest/getTopSongs?u=testuser&artist=ABBA")
 	top := resp["topSongs"].(map[string]any)

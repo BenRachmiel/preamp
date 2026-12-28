@@ -31,10 +31,10 @@ func mockOIDCProvider(t *testing.T) (*httptest.Server, *rsa.PrivateKey) {
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
-			"issuer":                 serverURL,
-			"authorization_endpoint": serverURL + "/auth",
-			"token_endpoint":         serverURL + "/token",
-			"jwks_uri":               serverURL + "/jwks",
+			"issuer":                                serverURL,
+			"authorization_endpoint":                serverURL + "/auth",
+			"token_endpoint":                        serverURL + "/token",
+			"jwks_uri":                              serverURL + "/jwks",
 			"id_token_signing_alg_values_supported": []string{"RS256"},
 		})
 	})
@@ -61,11 +61,11 @@ func signIDToken(t *testing.T, key *rsa.PrivateKey, issuer, clientID, username s
 
 	now := time.Now()
 	claims := jwt.Claims{
-		Issuer:    issuer,
-		Subject:   "user-sub-123",
-		Audience:  jwt.Audience{clientID},
-		IssuedAt:  jwt.NewNumericDate(now),
-		Expiry:    jwt.NewNumericDate(now.Add(time.Hour)),
+		Issuer:   issuer,
+		Subject:  "user-sub-123",
+		Audience: jwt.Audience{clientID},
+		IssuedAt: jwt.NewNumericDate(now),
+		Expiry:   jwt.NewNumericDate(now.Add(time.Hour)),
 	}
 	extra := map[string]any{
 		"preferred_username": username,
@@ -132,12 +132,12 @@ func TestOIDCFullCallbackFlow(t *testing.T) {
 	callbackURL := fmt.Sprintf("/manage/callback?state=%s&code=mock-auth-code", state)
 	req = httptest.NewRequest("GET", callbackURL, nil)
 	w = httptest.NewRecorder()
-	username, err := auth.CallbackHandler(w, req)
+	who, err := auth.CallbackHandler(w, req)
 	if err != nil {
 		t.Fatalf("CallbackHandler: %v", err)
 	}
-	if username != "alice" {
-		t.Errorf("username = %q, want alice", username)
+	if who.Name != "alice" || who.Subject == "" {
+		t.Errorf("identity = %+v, want alice", who)
 	}
 }
 

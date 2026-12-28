@@ -25,7 +25,7 @@ func (s *Server) handleGetArtists(r *http.Request) (*SubsonicResponse, error) {
 		return nil, err
 	}
 
-	annotateArtists(conn, usernameFromRequest(r), all)
+	annotateArtists(conn, userID(r), all)
 
 	indexMap := make(map[string][]ArtistID3)
 	for _, artist := range all {
@@ -86,7 +86,7 @@ func (s *Server) handleGetArtist(r *http.Request) (*SubsonicResponse, error) {
 
 	artist.AlbumCount = len(artist.Albums)
 
-	username := usernameFromRequest(r)
+	username := userID(r)
 	annotateAlbums(conn, username, artist.Albums)
 	self := []ArtistID3{{ID: artist.ID}}
 	annotateArtists(conn, username, self)
@@ -143,7 +143,7 @@ func (s *Server) handleGetAlbum(r *http.Request) (*SubsonicResponse, error) {
 		return nil, err
 	}
 
-	username := usernameFromRequest(r)
+	username := userID(r)
 	annotateSongs(conn, username, album.Songs)
 	self := []AlbumID3{{ID: album.ID}}
 	annotateAlbums(conn, username, self)
@@ -173,7 +173,7 @@ func (s *Server) handleGetSong(r *http.Request) (*SubsonicResponse, error) {
 	if len(songs) == 0 {
 		return nil, &apiError{70, "song not found"}
 	}
-	annotateSongs(conn, usernameFromRequest(r), songs)
+	annotateSongs(conn, userID(r), songs)
 
 	resp := ok()
 	resp.Song = &songs[0]

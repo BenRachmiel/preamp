@@ -1,7 +1,9 @@
 package chart_test
 
 import (
+	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -45,7 +47,7 @@ func assertContains(t *testing.T, got string, want bool, substrings ...string) {
 
 func TestNetworkPolicyDefault(t *testing.T) {
 	got := render(t)
-	assertContains(t, got, true, "kind: NetworkPolicy", "port: 4533", "port: 4534", `values: ["rig","gain-downloader"]`)
+	assertContains(t, got, true, "kind: NetworkPolicy", "port: 4533", "port: 4534", `values: ["rig"]`)
 	assertContains(t, got, false, "port: 4180", "CiliumNetworkPolicy")
 }
 
@@ -71,6 +73,24 @@ func TestNetworkPolicyDisabled(t *testing.T) {
 	if got := render(t, "networkPolicy.enabled=false"); got != "" {
 		t.Errorf("rendered a policy:\n%s", got)
 	}
+}
+
+// preamp believes the identity headers, so the sidecar must set each itself.
+func TestUIPassesOnNoIdentityFromTheVisitor(t *testing.T) {
+	conf, err := os.ReadFile("../ui/nginx.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, header := range []string{"Remote-User", "Remote-Name", "Remote-Email"} {
+		set := regexp.MustCompile(`proxy_set_header ` + header + ` \$http_x_forwarded_\w+;`)
+		assertContains(t, string(set.Find(conf)), true, header)
+	}
+}
+
+func TestScanExclude(t *testing.T) {
+	assertContains(t, renderFile(t, "deployment.yaml"), false, "PREAMP_SCAN_EXCLUDE", "PREAMP_OPEN")
+	got := renderFile(t, "deployment.yaml", "config.scanExclude={_slskd}", "config.open=true")
+	assertContains(t, got, true, "PREAMP_SCAN_EXCLUDE", `value: "_slskd"`, "PREAMP_OPEN")
 }
 
 func TestDevCredentialsKeepAuthentication(t *testing.T) {

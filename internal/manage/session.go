@@ -17,6 +17,7 @@ const (
 // Session represents an authenticated management UI session.
 type Session struct {
 	ID        string
+	UserID    int64
 	Username  string
 	CreatedAt time.Time
 	ExpiresAt time.Time
@@ -45,11 +46,12 @@ func (s *SessionStore) Close() {
 }
 
 // Create mints a new session and returns the ID and a cookie to set.
-func (s *SessionStore) Create(username string) (string, *http.Cookie) {
+func (s *SessionStore) Create(userID int64, username string) (string, *http.Cookie) {
 	id := randomHex(32)
 	now := time.Now()
 	sess := &Session{
 		ID:        id,
+		UserID:    userID,
 		Username:  username,
 		CreatedAt: now,
 		ExpiresAt: now.Add(sessionTTL),

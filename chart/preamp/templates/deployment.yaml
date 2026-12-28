@@ -76,6 +76,22 @@ spec:
                   name: {{ include "preamp.secretName" . }}
                   key: PREAMP_COLLECTOR_TOKEN
             {{- end }}
+            {{- with .Values.config.superadmins }}
+            - name: PREAMP_SUPERADMINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- if .Values.config.open }}
+            - name: PREAMP_OPEN
+              value: "1"
+            {{- end }}
+            {{- with .Values.config.scanExclude }}
+            - name: PREAMP_SCAN_EXCLUDE
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .Values.config.mergeUsers }}
+            - name: PREAMP_MERGE_USERS
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.config.listenbrainzEnabled }}
             - name: PREAMP_LISTENBRAINZ_TOKEN
               valueFrom:

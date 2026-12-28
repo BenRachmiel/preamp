@@ -1,35 +1,47 @@
 package api
 
 import (
-	"context"
+	"errors"
 	"net/http"
+
+	"github.com/BenRachmiel/preamp/internal/db"
 )
 
-// adminAuthMiddleware enforces trusted-header auth for the admin API.
-// In production, only the SPA container can reach the admin port (network-isolated),
-// and the gateway (Authelia) sets Remote-User. In dev mode (AuthDisabled), any
-// request is accepted with a fallback username of "dev".
+// adminAuthMiddleware enforces trusted-header auth for the admin API: only rig
+// may reach the port. Whoever is named is signed in, whatever their status;
+// admin() and adminOnly() decide what they may do.
 func (s *Server) adminAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u := r.Header.Get("Remote-User")
-		if u == "" {
-			u = r.Header.Get("X-Forwarded-User")
+		p, err := s.signInFromHeaders(r)
+		switch {
+		case errors.Is(err, errNoIdentity):
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		case errors.Is(err, db.ErrTooManyPending):
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		case err != nil:
+			s.log.Error("signing in", "err", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		default:
+			next.ServeHTTP(w, withPrincipal(r, p))
 		}
-
-		if s.cfg.AuthDisabled {
-			if u == "" {
-				u = "dev"
-			}
-			r = r.WithContext(context.WithValue(r.Context(), usernameKey, u))
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		if u == "" {
-			http.Error(w, `{"error":"missing Remote-User header"}`, http.StatusUnauthorized)
-			return
-		}
-		r = r.WithContext(context.WithValue(r.Context(), usernameKey, u))
-		next.ServeHTTP(w, r)
 	})
+}
+
+// activeOnly refuses those still waiting for approval, or disabled.
+func (s *Server) activeOnly(next func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if p := principalFrom(r); p == nil || !s.access().Active(p.User) {
+			return &apiError{http.StatusForbidden, "account is not active"}
+		}
+		return next(w, r)
+	}
+}
+
+func (s *Server) adminOnly(next func(http.ResponseWriter, *http.Request) error) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		if p := principalFrom(r); p == nil || !p.Admin {
+			return &apiError{http.StatusForbidden, "only an admin can do that"}
+		}
+		return next(w, r)
+	}
 }

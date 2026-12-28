@@ -107,6 +107,9 @@ func (s *Scanner) readUnseen(known map[string]songRow, seen map[string]bool, unr
 			*unreadable = append(*unreadable, path)
 			return nil
 		}
+		if d.IsDir() && s.excluded(path) {
+			return filepath.SkipDir
+		}
 		ext := strings.ToLower(filepath.Ext(path))
 		contentType, ok := supportedExts[ext]
 		if !ok || d.IsDir() || d.Type()&os.ModeSymlink != 0 || seen[path] {
@@ -209,6 +212,50 @@ func matchMoves(gone []songRow, added []trackInfo) map[string]songRow {
 		}
 	}
 	return moves
+}
+
+// reviveMissing gives the new files that are missing songs come back their old
+// ids, leaving alone those already recognised as moves.
+func (s *Scanner) reviveMissing(added []trackInfo, moves map[string]songRow) error {
+	conn, put, err := s.db.ReadConn()
+	if err != nil {
+		return err
+	}
+	defer put()
+
+	var missing []songRow
+	if err := sqlitex.ExecuteTransient(conn, `SELECT id, path, fingerprint FROM missing_song`, &sqlitex.ExecOptions{
+		ResultFunc: func(st *sqlite.Stmt) error {
+			missing = append(missing, songRow{id: st.ColumnText(0), path: st.ColumnText(1), fingerprint: st.ColumnText(2)})
+			return nil
+		},
+	}); err != nil {
+		return err
+	}
+	var unmatched []trackInfo
+	for _, t := range added {
+		if _, moved := moves[t.path]; !moved {
+			unmatched = append(unmatched, t)
+		}
+	}
+	found := matchMoves(missing, unmatched)
+	for i, t := range added {
+		if row, ok := found[t.path]; ok {
+			added[i].id = row.id
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) forgetRevived() error {
+	conn, put, err := s.db.WriteConn()
+	if err != nil {
+		return err
+	}
+	defer put()
+	return sqlitex.ExecuteScript(conn, `
+		DELETE FROM missing_song WHERE id IN (SELECT id FROM song);
+		DELETE FROM missing_group WHERE id IN (SELECT id FROM album UNION ALL SELECT id FROM artist);`, nil)
 }
 
 // idMap records which new album or artist ids the songs of an old one went to.

@@ -233,6 +233,16 @@ func testServerWithAuth(t *testing.T, username, password string) *Server {
 	return srv
 }
 
+// uid is the id of the user called name, who is created if need be.
+func uid(t *testing.T, srv *Server, name string) int64 {
+	t.Helper()
+	u, err := srv.db.SignIn(name, name, "", db.Access{})
+	if err != nil {
+		t.Fatalf("SignIn: %v", err)
+	}
+	return u.ID
+}
+
 // seedCredential inserts a credential into the DB. If legacy is true, the credential
 // supports token/password auth (encrypted_password populated, legacy_auth=1).
 func seedCredential(t *testing.T, srv *Server, username, password string, legacy bool) string {
@@ -254,14 +264,15 @@ func seedCredential(t *testing.T, srv *Server, username, password string, legacy
 	}
 
 	id := db.NewID()
+	owner := uid(t, srv, username)
 	conn, put, err := srv.db.WriteConn()
 	if err != nil {
 		t.Fatalf("WriteConn: %v", err)
 	}
 	err = sqlitex.ExecuteTransient(conn,
-		`INSERT INTO credential (id, username, hashed_api_key, encrypted_password, client_name, legacy_auth)
+		`INSERT INTO credential (id, user_id, hashed_api_key, encrypted_password, client_name, legacy_auth)
 		 VALUES (?, ?, ?, ?, 'test', ?)`,
-		&sqlitex.ExecOptions{Args: []any{id, username, hashed, encrypted, legacyFlag}})
+		&sqlitex.ExecOptions{Args: []any{id, owner, hashed, encrypted, legacyFlag}})
 	put()
 	if err != nil {
 		t.Fatalf("seed credential: %v", err)
