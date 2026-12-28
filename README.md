@@ -150,7 +150,8 @@ Two options for credential lifecycle management:
 | Built-in | Go templates + HTMX at `/manage/` | OIDC or file-secret |
 | SPA | Preact container + oauth2-proxy sidecar | OIDC via oauth2-proxy |
 
-Both mint, renew, and revoke credentials scoped per authenticated user.
+Both mint, renew, and revoke credentials scoped per authenticated user. Only the SPA has a Users tab, where admins
+approve, disable and remove accounts. With just `/manage`, run with `PREAMP_OPEN=1`, or approve through the admin API.
 
 ## Configuration
 

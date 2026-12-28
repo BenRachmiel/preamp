@@ -28,6 +28,23 @@ export interface Credential {
   secret?: string
 }
 
+export interface Me {
+  username: string
+  status: "pending" | "active" | "disabled"
+  admin: boolean
+}
+
+export interface User {
+  id: string
+  name: string
+  email: string
+  status: Me["status"]
+  role: "admin" | "listener"
+  superadmin: boolean
+  /** Not yours to change: yourself, a superadmin, or another admin unless you are one. */
+  locked: boolean
+}
+
 export interface Stats {
   artists: number
   albums: number
@@ -47,7 +64,15 @@ export interface ScanStatus {
 }
 
 export const adminApi = {
-  whoami: () => api<{ username: string }>("/admin/whoami"),
+  whoami: () => api<Me>("/admin/whoami"),
+  listUsers: () => api<User[]>("/admin/users"),
+  updateUser: (id: string, status: User["status"]) =>
+    api<User>(`/admin/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    }),
+  deleteUser: (id: string) => api<null>(`/admin/users/${id}`, { method: "DELETE" }),
   listCredentials: () => api<Credential[]>("/admin/credentials"),
   createCredential: (body: { client_name: string; legacy_auth: boolean; ttl: string }) =>
     api<Credential>("/admin/credentials", {

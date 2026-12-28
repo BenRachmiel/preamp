@@ -4,6 +4,8 @@ import { config } from "../lib/config"
 
 interface Props {
   username: string
+  /** Shows the Users tab. */
+  admin?: boolean
   children: ComponentChildren
 }
 
@@ -12,15 +14,15 @@ const tabs = [
   { path: "/library", label: "Library" },
 ]
 
-export function Layout({ username, children }: Props) {
+export function Layout({ username, admin, children }: Props) {
   return (
     <div class="min-h-screen">
       <header class="border-b">
         <div class="mx-auto max-w-4xl flex items-center justify-between px-4 py-3">
-          <div class="flex items-center gap-6">
+          <div class="flex items-center gap-3 sm:gap-6">
             <h1 class="text-lg font-semibold tracking-tight">preamp</h1>
             <nav class="flex gap-1">
-              {tabs.map((tab) => (
+              {(admin ? [...tabs, { path: "/users", label: "Users" }] : tabs).map((tab) => (
                 <a
                   key={tab.path}
                   href={`#${tab.path}`}
@@ -28,7 +30,7 @@ export function Layout({ username, children }: Props) {
                     e.preventDefault()
                     navigate(tab.path)
                   }}
-                  class={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                  class={`rounded-md px-2 sm:px-3 py-1.5 text-sm font-medium transition-colors ${
                     route.value === tab.path
                       ? "bg-accent text-accent-foreground"
                       : "text-muted-foreground hover:text-foreground nav-link"
@@ -40,11 +42,11 @@ export function Layout({ username, children }: Props) {
             </nav>
           </div>
           <div class="flex items-center gap-2">
-            <span class="text-sm text-muted-foreground">{username}</span>
+            <span class="hidden sm:inline text-sm text-muted-foreground">{username}</span>
             {!config.noAuth && (
               <a
                 href="/oauth2/sign_out"
-                class="rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                class="whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
               >
                 Sign out
               </a>
