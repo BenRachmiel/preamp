@@ -12,7 +12,7 @@ import (
 )
 
 type adminUser struct {
-	ID         string `json:"id"`
+	ID         int64  `json:"id,string"`
 	Name       string `json:"name"`
 	Email      string `json:"email"`
 	Status     string `json:"status"`
@@ -104,6 +104,7 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) e
 		&sqlitex.ExecOptions{Args: []any{u.Status, u.Role, u.ID}}); err != nil {
 		return err
 	}
+	s.audit(r, u, "changed account", "status", u.Status, "role", u.Role)
 	writeJSON(w, http.StatusOK, s.adminUserView(u, principalFrom(r)))
 	return nil
 }
@@ -118,6 +119,12 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) e
 	if err := s.db.DeleteUser(u.ID); err != nil {
 		return err
 	}
+	s.audit(r, u, "deleted account")
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// audit records who did what to whose account or keys.
+func (s *Server) audit(r *http.Request, target db.User, what string, args ...any) {
+	s.log.Info(what, append([]any{"by", principalFrom(r).Name, "of", target.Name, "of_id", target.ID}, args...)...)
 }

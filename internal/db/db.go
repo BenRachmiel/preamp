@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"math/rand/v2"
-	"strings"
 
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
@@ -68,49 +66,8 @@ func (db *DB) init() error {
 		}
 	}
 
-	if err := renameUsernameColumn(conn); err != nil {
-		return fmt.Errorf("renaming credential.username: %w", err)
-	}
-
-	if err := sqlitex.ExecuteScript(conn, schema, nil); err != nil {
+	if err := migrate(conn); err != nil {
 		return err
-	}
-
-	// Idempotent column migrations — SQLite has no ADD COLUMN IF NOT EXISTS.
-	// Only ignore "duplicate column name" errors; propagate anything else.
-	for _, col := range []string{
-		"song ADD COLUMN file_mtime INTEGER NOT NULL DEFAULT 0",
-		"song ADD COLUMN rg_track_gain REAL",
-		"song ADD COLUMN rg_track_peak REAL",
-		"song ADD COLUMN rg_album_gain REAL",
-		"song ADD COLUMN rg_album_peak REAL",
-		"credential ADD COLUMN api_key_digest BLOB",
-		"song ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''",
-		"artist ADD COLUMN cover_art TEXT",
-		"song ADD COLUMN lyrics TEXT",
-		"credential ADD COLUMN no_history INTEGER NOT NULL DEFAULT 0",
-		"credential ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0",
-	} {
-		if err := sqlitex.ExecuteTransient(conn, "ALTER TABLE "+col, nil); err != nil &&
-			!strings.Contains(err.Error(), "duplicate column name") {
-			return fmt.Errorf("migration %q: %w", col, err)
-		}
-	}
-
-	// Indexes on migrated columns cannot live in schema, which runs first.
-	if err := sqlitex.ExecuteTransient(conn,
-		"CREATE INDEX IF NOT EXISTS idx_credential_key_digest ON credential(api_key_digest)", nil); err != nil {
-		return fmt.Errorf("indexing key digest: %w", err)
-	}
-
-	if err := migratePlayHistory(conn); err != nil {
-		return fmt.Errorf("migrating play history: %w", err)
-	}
-	if err := migratePlaylistSong(conn); err != nil {
-		return fmt.Errorf("migrating playlist songs: %w", err)
-	}
-	if err := adoptUsernames(conn); err != nil {
-		return fmt.Errorf("turning usernames into users: %w", err)
 	}
 
 	if err := upgradeIndex(conn); err != nil {
@@ -132,67 +89,6 @@ func (db *DB) init() error {
 	}
 
 	return nil
-}
-
-func matches(conn *sqlite.Conn, query string) (found bool, err error) {
-	err = sqlitex.ExecuteTransient(conn, query,
-		&sqlitex.ExecOptions{ResultFunc: func(*sqlite.Stmt) error { found = true; return nil }})
-	return found, err
-}
-
-// renameUsernameColumn runs ahead of the schema, which indexes the new name.
-func renameUsernameColumn(conn *sqlite.Conn) error {
-	old, err := matches(conn, "SELECT 1 FROM pragma_table_info('credential') WHERE name = 'username'")
-	if err != nil || !old {
-		return err
-	}
-	return sqlitex.ExecuteTransient(conn, "ALTER TABLE credential RENAME COLUMN username TO user_id", nil)
-}
-
-// migratePlaylistSong rebuilds a playlist_song table that has a foreign key to
-// song, which would forbid keeping the entry of a missing one.
-func migratePlaylistSong(conn *sqlite.Conn) error {
-	old, err := matches(conn, "SELECT 1 FROM sqlite_master WHERE name = 'playlist_song' AND sql LIKE '%REFERENCES song%'")
-	if err != nil || !old {
-		return err
-	}
-	return sqlitex.ExecuteScript(conn, `
-		ALTER TABLE playlist_song RENAME TO playlist_song_old;`+playlistSong+`
-		INSERT INTO playlist_song SELECT playlist_id, song_id, position FROM playlist_song_old;
-		DROP TABLE playlist_song_old;
-	`, nil)
-}
-
-// migratePlayHistory rebuilds a play_history table whose rowids could be reused,
-// or that has a foreign key to song, keeping every rowid. Numbering resumes after
-// the ListenBrainz cursor, which may already be past the newest remaining play.
-func migratePlayHistory(conn *sqlite.Conn) (err error) {
-	done, err := matches(conn, `SELECT 1 FROM sqlite_master
-		WHERE name = 'play_history' AND sql LIKE '%AUTOINCREMENT%' AND sql NOT LIKE '%REFERENCES%'`)
-	if err != nil || done {
-		return err
-	}
-
-	// Copying must not fail on a play whose song is already missing.
-	if err := sqlitex.ExecuteTransient(conn, "PRAGMA foreign_keys = OFF", nil); err != nil {
-		return err
-	}
-	defer func() {
-		err = errors.Join(err, sqlitex.ExecuteTransient(conn, "PRAGMA foreign_keys = ON", nil))
-	}()
-
-	// ExecuteScript is atomic. Dropping the old table drops its indexes, so
-	// playHistory runs again to create them.
-	return sqlitex.ExecuteScript(conn, `
-		ALTER TABLE play_history RENAME TO play_history_old;`+playHistory+`
-		INSERT INTO play_history (seq, id, song_id, user_id, played_at)
-			SELECT rowid, id, song_id, user_id, played_at FROM play_history_old;
-		DROP TABLE play_history_old;`+playHistory+`
-		DELETE FROM sqlite_sequence WHERE name = 'play_history';
-		INSERT INTO sqlite_sequence (name, seq) SELECT 'play_history', MAX(
-			COALESCE((SELECT MAX(seq) FROM play_history), 0),
-			COALESCE((SELECT last_rowid FROM listenbrainz_cursor), 0));
-	`, nil)
 }
 
 // readerVersion is bumped when the tag reader starts reading existing files

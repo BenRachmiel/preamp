@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,14 +51,14 @@ func userNamed(t *testing.T, srv *Server, subject string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return u.ID
+	return strconv.FormatInt(u.ID, 10)
 }
 
 func TestPendingUserCanDoNothingUntilApproved(t *testing.T) {
 	srv := multiUser(t)
 
 	who := decodeJSON[whoami](t, internal(t, srv, "GET", "/admin/whoami", "new", ""))
-	if who != (whoami{"Name of new", "pending", false}) {
+	if who != (whoami{who.ID, "Name of new", "pending", false}) {
 		t.Errorf("whoami = %+v", who)
 	}
 	wantStatus(t, internal(t, srv, "GET", "/admin/credentials", "new", ""), http.StatusForbidden)

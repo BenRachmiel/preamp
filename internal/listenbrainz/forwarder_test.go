@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -114,7 +115,7 @@ func addPlay(t *testing.T, database *db.DB, songID, user, at string) {
 	if err != nil {
 		t.Fatalf("SignIn: %v", err)
 	}
-	exec(t, database, `INSERT INTO play_history (id, song_id, user_id, played_at) VALUES ('`+songID+user+at+`', '`+songID+`', '`+u.ID+`', '`+at+`')`)
+	exec(t, database, `INSERT INTO play_history (id, song_id, user_id, played_at) VALUES ('`+songID+user+at+`', '`+songID+`', `+strconv.FormatInt(u.ID, 10)+`, '`+at+`')`)
 }
 
 func TestFirstRunSkipsExistingBacklog(t *testing.T) {

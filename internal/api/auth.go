@@ -176,7 +176,7 @@ func (s *Server) principalFor(credentialID string) (*principal, error) {
 	}
 	defer put()
 
-	var userID string
+	var userID int64
 	var noHistory, readOnly bool
 	err = sqlitex.ExecuteTransient(conn,
 		`SELECT user_id, no_history, read_only FROM credential
@@ -184,7 +184,7 @@ func (s *Server) principalFor(credentialID string) (*principal, error) {
 		&sqlitex.ExecOptions{
 			Args: []any{credentialID},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
-				userID, noHistory, readOnly = stmt.ColumnText(0), stmt.ColumnInt(1) == 1, stmt.ColumnInt(2) == 1
+				userID, noHistory, readOnly = stmt.ColumnInt64(0), stmt.ColumnInt(1) == 1, stmt.ColumnInt(2) == 1
 				return nil
 			},
 		})

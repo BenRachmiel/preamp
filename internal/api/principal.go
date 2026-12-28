@@ -38,11 +38,11 @@ func principalFrom(r *http.Request) *principal {
 }
 
 // userID is empty when there is no principal.
-func userID(r *http.Request) string {
+func userID(r *http.Request) int64 {
 	if p := principalFrom(r); p != nil {
 		return p.ID
 	}
-	return ""
+	return 0
 }
 
 // requireUser is for the top of per-user handlers.

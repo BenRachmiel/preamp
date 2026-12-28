@@ -73,6 +73,12 @@ func TestNetworkPolicyDisabled(t *testing.T) {
 	}
 }
 
+func TestScanExclude(t *testing.T) {
+	assertContains(t, renderFile(t, "deployment.yaml"), false, "PREAMP_SCAN_EXCLUDE", "PREAMP_OPEN")
+	got := renderFile(t, "deployment.yaml", "config.scanExclude={_slskd}", "config.open=true")
+	assertContains(t, got, true, "PREAMP_SCAN_EXCLUDE", `value: "_slskd"`, "PREAMP_OPEN")
+}
+
 func TestDevCredentialsKeepAuthentication(t *testing.T) {
 	got := renderFile(t, "deployment.yaml", "devCredentials.username=me", "devCredentials.password=pw")
 	assertContains(t, got, true, "PREAMP_DEV_USERNAME", "PREAMP_DEV_PASSWORD", "PREAMP_ENCRYPTION_KEY")

@@ -234,7 +234,7 @@ func testServerWithAuth(t *testing.T, username, password string) *Server {
 }
 
 // uid is the id of the user called name, who is created if need be.
-func uid(t *testing.T, srv *Server, name string) string {
+func uid(t *testing.T, srv *Server, name string) int64 {
 	t.Helper()
 	u, err := srv.db.SignIn(name, name, "", db.Access{})
 	if err != nil {

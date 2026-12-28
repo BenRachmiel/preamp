@@ -40,8 +40,8 @@ func TestListeningTotalsAndRankings(t *testing.T) {
 	srv := testServer(t)
 	seedData(t, srv)
 	now := time.Now()
-	for range 3 {
-		addPlayAt(t, srv, "s1", "alice", now.Add(-2*time.Hour)) // Dancing Queen, Pop, 231 s
+	for i := range 3 {
+		addPlayAt(t, srv, "s1", "alice", now.Add(-2*time.Hour-time.Duration(i)*time.Second)) // Dancing Queen, Pop, 231 s
 	}
 	addPlayAt(t, srv, "s2", "alice", now.Add(-26*time.Hour)) // Waterloo, Pop, 249 s
 	addPlayAt(t, srv, "s3", "alice", now.Add(-50*time.Hour)) // Buddy Holly, Rock, 300 s

@@ -6,14 +6,18 @@ import (
 	"strings"
 )
 
+// maxSearchCount bounds one page of each kind. It is well above what a client
+// syncing by pages asks for, which would take a shorter page to be the last.
+const maxSearchCount = 10000
+
 func (s *Server) handleSearch3(r *http.Request) (*SubsonicResponse, error) {
 	// Strip surrounding quotes — Symfonium sends query="" (literal quotes).
 	query := strings.TrimSpace(strings.Trim(r.FormValue("query"), "\""))
 	matching, containing := ftsQuery(query), "%"+likeEscaper.Replace(query)+"%"
 
-	artistCount := intParam(r, "artistCount", 20)
-	albumCount := intParam(r, "albumCount", 20)
-	songCount := intParam(r, "songCount", 20)
+	artistCount := min(intParam(r, "artistCount", 20), maxSearchCount)
+	albumCount := min(intParam(r, "albumCount", 20), maxSearchCount)
+	songCount := min(intParam(r, "songCount", 20), maxSearchCount)
 	artistOffset := intParam(r, "artistOffset", 0)
 	albumOffset := intParam(r, "albumOffset", 0)
 	songOffset := intParam(r, "songOffset", 0)

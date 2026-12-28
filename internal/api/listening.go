@@ -228,7 +228,7 @@ func startOfDay(date time.Time, loc *time.Location) time.Time {
 
 // listeningStart returns the first bucket's date and the bucket size.
 // ok is false only for range=all when there are no plays yet.
-func listeningStart(conn *sqlite.Conn, user, rng string, today time.Time, loc *time.Location) (start time.Time, bucket string, ok bool, err error) {
+func listeningStart(conn *sqlite.Conn, userID int64, rng string, today time.Time, loc *time.Location) (start time.Time, bucket string, ok bool, err error) {
 	switch rng {
 	case "7d", "30d", "90d":
 		days, _ := strconv.Atoi(rng[:len(rng)-1])
@@ -239,7 +239,7 @@ func listeningStart(conn *sqlite.Conn, user, rng string, today time.Time, loc *t
 	var first string
 	err = sqlitex.ExecuteTransient(conn, `SELECT COALESCE(MIN(ph.played_at), '') FROM play_history ph JOIN song s ON s.id = ph.song_id
 		WHERE ph.user_id = ? AND datetime(ph.played_at) IS NOT NULL`,
-		&sqlitex.ExecOptions{Args: []any{user}, ResultFunc: func(st *sqlite.Stmt) error { first = st.ColumnText(0); return nil }})
+		&sqlitex.ExecOptions{Args: []any{userID}, ResultFunc: func(st *sqlite.Stmt) error { first = st.ColumnText(0); return nil }})
 	if err != nil || first == "" {
 		return time.Time{}, "month", false, err
 	}

@@ -15,7 +15,7 @@ func TestPlayHistoryRowidsAreNeverReused(t *testing.T) {
 		CREATE TABLE play_history (id TEXT PRIMARY KEY, song_id TEXT NOT NULL, user_id TEXT NOT NULL,
 			played_at TEXT NOT NULL DEFAULT '');
 		CREATE TABLE listenbrainz_cursor (id INTEGER PRIMARY KEY CHECK (id = 1), last_rowid INTEGER NOT NULL);
-		INSERT INTO play_history (rowid, id, song_id, user_id) VALUES (3, 'a', 's', 'u'), (7, 'b', 's', 'u');
+		INSERT INTO play_history (rowid, id, song_id, user_id) VALUES (3, 'a', 's1', 'u'), (7, 'b', 's2', 'u');
 		INSERT INTO listenbrainz_cursor VALUES (1, 9);` // 8 and 9 were already deleted
 
 	path := filepath.Join(t.TempDir(), "old.db")
@@ -46,10 +46,10 @@ func TestPlayHistoryRowidsAreNeverReused(t *testing.T) {
 			rows = nil
 			err = sqlitex.ExecuteScript(conn, `
 				DELETE FROM play_history WHERE id = 'c';
-				INSERT INTO play_history (id, song_id, user_id) VALUES ('d', 's', 'u');`, nil)
+				INSERT INTO play_history (id, song_id, user_id) VALUES ('d', 's4', 1);`, nil)
 		} else {
 			err = sqlitex.ExecuteScript(conn, `
-				INSERT INTO play_history (id, song_id, user_id) VALUES ('c', 's', 'u');`, nil)
+				INSERT INTO play_history (id, song_id, user_id) VALUES ('c', 's3', 1);`, nil)
 		}
 		if err != nil {
 			t.Fatal(err)

@@ -94,12 +94,18 @@ func TestSignInFollowsNamesWithoutSharingThem(t *testing.T) {
 		t.Errorf("name = %q, want it kept", again.Name)
 	}
 
-	renamed := signIn(t, database, "1", "countess", Access{})
-	if renamed.ID != first.ID || renamed.Name != "countess" {
-		t.Errorf("renamed = %+v", renamed)
+	// Subsonic clients sign in with the name, so a new one upstream changes nothing.
+	later := signIn(t, database, "1", "countess", Access{})
+	if later.ID != first.ID || later.Name != "ada" {
+		t.Errorf("later = %+v, want the name kept", later)
 	}
-	if unnamed := signIn(t, database, "1", "", Access{}); unnamed.Name != "countess" {
-		t.Errorf("name = %q, want it kept when none is given", unnamed.Name)
+	if other := signIn(t, database, "3", "ADA", Access{}); other.Name == "ADA" {
+		t.Errorf("name = %q, want one differing by more than case", other.Name)
+	}
+	// Whoever was known only by their subject gets a name once it is learned.
+	signIn(t, database, "4", "", Access{})
+	if named := signIn(t, database, "4", "grace", Access{}); named.Name != "grace" {
+		t.Errorf("name = %q, want grace", named.Name)
 	}
 }
 
@@ -120,8 +126,8 @@ func TestMergeUsers(t *testing.T) {
 	rig := signIn(t, database, "rig", "rig", Access{})
 	me := signIn(t, database, "me", "ada", Access{})
 	run(t, database, fmt.Sprintf(`
-		INSERT INTO play_history (id, song_id, user_id) VALUES ('p1', 's', '%[1]s'), ('p2', 's', '%[2]s');
-		INSERT INTO rating (user_id, item_id, rating) VALUES ('%[1]s', 's', 1), ('%[2]s', 's', 5);`, rig.ID, me.ID))
+		INSERT INTO play_history (id, song_id, user_id, played_at) VALUES ('p1', 's', %[1]d, 'a'), ('p2', 's', %[2]d, 'b');
+		INSERT INTO rating (user_id, item_id, rating) VALUES (%[1]d, 's', 1), (%[2]d, 's', 5);`, rig.ID, me.ID))
 
 	for range 2 { // the setting stays for a while
 		if _, err := database.MergeUsers("rig", "me"); err != nil {
@@ -129,9 +135,9 @@ func TestMergeUsers(t *testing.T) {
 		}
 	}
 	for query, want := range map[string]string{
-		"SELECT count(*) FROM play_history WHERE user_id = '" + me.ID + "'": "2",
-		"SELECT group_concat(rating) FROM rating":                           "5",
-		"SELECT group_concat(subject) FROM user":                            "me",
+		fmt.Sprintf("SELECT count(*) FROM play_history WHERE user_id = %d", me.ID): "2",
+		"SELECT group_concat(rating) FROM rating":                                  "5",
+		"SELECT group_concat(subject) FROM user":                                   "me",
 	} {
 		if got := one(t, database, query); got != want {
 			t.Errorf("%s = %q, want %q", query, got, want)
@@ -146,9 +152,9 @@ func TestDeleteUser(t *testing.T) {
 	database := testDB(t)
 	u := signIn(t, database, "sub", "ada", Access{})
 	run(t, database, fmt.Sprintf(`
-		INSERT INTO playlist (id, user_id, name) VALUES ('l', '%[1]s', 'mix');
+		INSERT INTO playlist (id, user_id, name) VALUES ('l', %[1]d, 'mix');
 		INSERT INTO playlist_song VALUES ('l', 's', 0);
-		INSERT INTO play_history (id, song_id, user_id) VALUES ('p', 's', '%[1]s');`, u.ID))
+		INSERT INTO play_history (id, song_id, user_id) VALUES ('p', 's', %[1]d);`, u.ID))
 
 	if err := database.DeleteUser(u.ID); err != nil {
 		t.Fatal(err)
@@ -181,7 +187,9 @@ func TestOpenAdoptsUsernames(t *testing.T) {
 			position INTEGER NOT NULL, PRIMARY KEY (playlist_id, position));
 		INSERT INTO credential (id, username, hashed_api_key) VALUES ('c', 'ada', x'00');
 		INSERT INTO playlist (id, user_id, name) VALUES ('l', 'grace', 'mix');
-		INSERT INTO playlist_song VALUES ('l', 's', 0);`, nil)
+		INSERT INTO playlist_song VALUES ('l', 's', 0);
+		CREATE TABLE play_history (id TEXT PRIMARY KEY, song_id TEXT NOT NULL, user_id TEXT NOT NULL, played_at TEXT NOT NULL);
+		INSERT INTO play_history VALUES ('p1', 's', 'ada', 't'), ('p2', 's', 'ada', 't'), ('p3', 's', 'ada', 'u');`, nil)
 	conn.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +204,9 @@ func TestOpenAdoptsUsernames(t *testing.T) {
 			"SELECT group_concat(subject || ':' || name || ':' || status) FROM (SELECT * FROM user ORDER BY name)": "ada:ada:active,grace:grace:active",
 			"SELECT u.name FROM credential c JOIN user u ON u.id = c.user_id":                                      "ada",
 			"SELECT u.name FROM playlist p JOIN user u ON u.id = p.user_id":                                        "grace",
+			"SELECT group_concat(id) FROM play_history":                                                            "p1,p3", // sent twice, kept once
+			"SELECT count(*) FROM sqlite_master WHERE name LIKE 'old!_%' ESCAPE '!'":                               "0",
+			"SELECT count(*) FROM pragma_foreign_key_check":                                                        "0",
 			"SELECT song_id FROM playlist_song":                                                                    "s",
 			"SELECT count(*) FROM sqlite_master WHERE name = 'playlist_song' AND sql LIKE '%REFERENCES song%'":     "0",
 		} {

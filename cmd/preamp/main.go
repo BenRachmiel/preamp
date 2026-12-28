@@ -67,6 +67,7 @@ func main() {
 	srv := api.NewServer(cfg, database, log)
 
 	sc := scanner.New(database, cfg.MusicDir, log)
+	sc.Exclude = cfg.ScanExclude
 	srv.SetScanner(sc)
 
 	// Management UI.
@@ -121,6 +122,15 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       120 * time.Second,
+	}
+
+	if cfg.DebugListenAddr != "" {
+		go func() {
+			log.Info("listening", "addr", cfg.DebugListenAddr, "port", "debug")
+			if err := http.ListenAndServe(cfg.DebugListenAddr, api.DebugHandler()); err != nil {
+				log.Error("debug server", "err", err)
+			}
+		}()
 	}
 
 	// Graceful shutdown.

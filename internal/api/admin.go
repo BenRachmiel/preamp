@@ -21,6 +21,7 @@ import (
 
 // adminCredential is the JSON representation of a credential for the admin API.
 type adminCredential struct {
+	UserID     int64  `json:"userId,string"`
 	ID         string `json:"id"`
 	Username   string `json:"username"`
 	ClientName string `json:"client_name"`
@@ -59,6 +60,7 @@ type createCredentialRequest struct {
 }
 
 type whoami struct {
+	ID       int64  `json:"id,string"`
 	Username string `json:"username"`
 	Status   string `json:"status"`
 	Admin    bool   `json:"admin"`
@@ -70,12 +72,12 @@ func (s *Server) handleAdminWhoami(w http.ResponseWriter, r *http.Request) error
 	if s.access().Active(p.User) {
 		status = db.StatusActive
 	}
-	writeJSON(w, http.StatusOK, whoami{p.Name, status, p.Admin})
+	writeJSON(w, http.StatusOK, whoami{p.ID, p.Name, status, p.Admin})
 	return nil
 }
 
 // credentialSelect reads the columns scanAdminCredential expects.
-const credentialSelect = `SELECT c.id, u.name, c.client_name, c.legacy_auth, c.created_at, c.expires_at, c.no_history, c.read_only
+const credentialSelect = `SELECT c.id, u.name, c.client_name, c.legacy_auth, c.created_at, c.expires_at, c.no_history, c.read_only, u.id
 	FROM credential c JOIN user u ON u.id = c.user_id `
 
 // handleAdminListCredentials lists the caller's credentials, or with scope=all,
@@ -86,7 +88,7 @@ func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Reque
 		if !principalFrom(r).Admin {
 			return &apiError{http.StatusForbidden, "only an admin can see other users' credentials"}
 		}
-		owner = ""
+		owner = 0
 	}
 
 	conn, put, err := s.db.ReadConn()
@@ -97,7 +99,7 @@ func (s *Server) handleAdminListCredentials(w http.ResponseWriter, r *http.Reque
 
 	creds := []adminCredential{}
 	err = sqlitex.ExecuteTransient(conn,
-		credentialSelect+`WHERE ?1 = '' OR c.user_id = ?1 ORDER BY c.created_at DESC`,
+		credentialSelect+`WHERE ?1 = 0 OR c.user_id = ?1 ORDER BY c.created_at DESC`,
 		&sqlitex.ExecOptions{
 			Args: []any{owner},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
@@ -165,6 +167,7 @@ func (s *Server) handleAdminCreateCredential(w http.ResponseWriter, r *http.Requ
 	cred := adminCredential{
 		ID:         id,
 		Username:   p.Name,
+		UserID:     p.ID,
 		ClientName: req.ClientName,
 		NoHistory:  req.NoHistory,
 		ReadOnly:   req.ReadOnly,
@@ -238,6 +241,7 @@ func (s *Server) handleAdminDeleteCredential(w http.ResponseWriter, r *http.Requ
 		return err
 	}
 
+	s.audit(r, owner, "revoked credential", "credential", id)
 	s.flushAPIKeyCache()
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -289,8 +293,8 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) error 
 }
 
 type issueSpec struct {
-	songLevel  bool
-	condition  string
+	songLevel bool
+	condition string
 }
 
 var issueTypes = map[string]issueSpec{
@@ -473,6 +477,7 @@ func (s *Server) collectorAuth(next http.Handler) http.Handler {
 }
 
 type playHistoryEntry struct {
+	UserID   int64  `json:"userId,string"`
 	Rowid    int64  `json:"rowid"`
 	PlayedAt string `json:"playedAt"`
 	User     string `json:"user"`
@@ -492,7 +497,7 @@ type playHistoryEntry struct {
 
 // handlePlayHistory is everyone's plays, for the collector and admins.
 func (s *Server) handlePlayHistory(w http.ResponseWriter, r *http.Request) error {
-	return s.writePlays(w, r, "")
+	return s.writePlays(w, r, 0)
 }
 
 // handleHistory is the caller's own plays after the position since, oldest first.
@@ -501,7 +506,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) error {
 }
 
 // writePlays answers with one user's plays, or everyone's when owner is empty.
-func (s *Server) writePlays(w http.ResponseWriter, r *http.Request, owner string) error {
+func (s *Server) writePlays(w http.ResponseWriter, r *http.Request, owner int64) error {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 {
@@ -521,13 +526,13 @@ func (s *Server) writePlays(w http.ResponseWriter, r *http.Request, owner string
 	err = sqlitex.ExecuteTransient(conn,
 		`SELECT ph.rowid, ph.played_at,
 		        s.id, s.title, s.duration, s.track, s.disc, s.year, s.genre, s.bitrate,
-		        al.id, al.name, a.id, a.name, u.name
+		        al.id, al.name, a.id, a.name, u.name, u.id
 		 FROM play_history ph
 		 JOIN user u ON u.id = ph.user_id
 		 JOIN song s ON s.id = ph.song_id
 		 JOIN album al ON al.id = s.album_id
 		 JOIN artist a ON a.id = al.artist_id
-		 WHERE ph.rowid > ?1 AND (?3 = '' OR ph.user_id = ?3)
+		 WHERE ph.rowid > ?1 AND (?3 = 0 OR ph.user_id = ?3)
 		 ORDER BY ph.rowid ASC
 		 LIMIT ?2`,
 		&sqlitex.ExecOptions{
@@ -577,6 +582,7 @@ func scanAdminCredential(stmt *sqlite.Stmt) adminCredential {
 		Username:   stmt.ColumnText(1),
 		ClientName: stmt.ColumnText(2),
 		LegacyAuth: stmt.ColumnInt(3) == 1,
+		UserID:     stmt.ColumnInt64(8),
 		NoHistory:  stmt.ColumnInt(6) == 1,
 		ReadOnly:   stmt.ColumnInt(7) == 1,
 		CreatedAt:  db.WithZone(stmt.ColumnText(4)),
@@ -585,7 +591,7 @@ func scanAdminCredential(stmt *sqlite.Stmt) adminCredential {
 	}
 }
 
-func (s *Server) getAdminCredential(id, owner string) (*adminCredential, error) {
+func (s *Server) getAdminCredential(id string, owner int64) (*adminCredential, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
 		return nil, err
@@ -634,4 +640,3 @@ func randomBase62(n int) string {
 	}
 	return string(b)
 }
-

@@ -90,11 +90,11 @@ func annotate(t *testing.T, database *db.DB, id string) {
 	album := query(t, database, "SELECT album_id FROM song WHERE id = ?", id)
 	artist := query(t, database, "SELECT artist_id FROM song WHERE id = ?", id)
 	for _, it := range [][2]string{{id, "song"}, {album, "album"}, {artist, "artist"}} {
-		execSQL(t, database, "INSERT OR IGNORE INTO star (id, user_id, item_id, item_type) VALUES (?, 'u', ?, ?)", db.NewID(), it[0], it[1])
-		execSQL(t, database, "INSERT OR IGNORE INTO rating (user_id, item_id, rating) VALUES ('u', ?, 4)", it[0])
+		execSQL(t, database, "INSERT OR IGNORE INTO star (id, user_id, item_id, item_type) VALUES (?, 1, ?, ?)", db.NewID(), it[0], it[1])
+		execSQL(t, database, "INSERT OR IGNORE INTO rating (user_id, item_id, rating) VALUES (1, ?, 4)", it[0])
 	}
-	execSQL(t, database, "INSERT INTO play_history (id, song_id, user_id) VALUES (?, ?, 'u')", db.NewID(), id)
-	execSQL(t, database, "INSERT OR IGNORE INTO playlist (id, user_id, name) VALUES ('p', 'u', 'mix')")
+	execSQL(t, database, "INSERT INTO play_history (id, song_id, user_id) VALUES (?, ?, 1)", db.NewID(), id)
+	execSQL(t, database, "INSERT OR IGNORE INTO playlist (id, user_id, name) VALUES ('p', 1, 'mix')")
 	execSQL(t, database, "INSERT INTO playlist_song SELECT 'p', ?, COUNT(*) FROM playlist_song", id)
 }
 

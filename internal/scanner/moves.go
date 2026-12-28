@@ -250,7 +250,9 @@ func (s *Scanner) forgetRevived() error {
 		return err
 	}
 	defer put()
-	return sqlitex.ExecuteTransient(conn, `DELETE FROM missing_song WHERE id IN (SELECT id FROM song)`, nil)
+	return sqlitex.ExecuteScript(conn, `
+		DELETE FROM missing_song WHERE id IN (SELECT id FROM song);
+		DELETE FROM missing_group WHERE id IN (SELECT id FROM album UNION ALL SELECT id FROM artist);`, nil)
 }
 
 // idMap records which new album or artist ids the songs of an old one went to.

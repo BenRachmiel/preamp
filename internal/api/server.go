@@ -84,14 +84,19 @@ func (s *Server) AdminHandler() http.Handler {
 	// rig's Subsonic calls, made for whoever the trusted headers name.
 	mux.Handle("/rest/", s.internalMiddleware(s.subsonicMux))
 
-	// pprof on the admin port — no auth, internal-only.
+	return s.loggingMiddleware(s.maxBodyMiddleware(mux))
+}
+
+// DebugHandler serves pprof. It has no auth, and heap dumps hold secrets, so it
+// gets a listener of its own.
+func DebugHandler() http.Handler {
+	mux := http.NewServeMux()
 	mux.HandleFunc("GET /debug/pprof/", pprof.Index)
 	mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
 	mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
-
-	return s.loggingMiddleware(s.maxBodyMiddleware(mux))
+	return mux
 }
 
 func (s *Server) maxBodyMiddleware(next http.Handler) http.Handler {

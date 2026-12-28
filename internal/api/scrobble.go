@@ -54,14 +54,21 @@ func (s *Server) handleScrobble(r *http.Request) (_ *SubsonicResponse, err error
 			}
 		}
 		err := sqlitex.ExecuteTransient(conn,
-			`INSERT INTO play_history (id, song_id, user_id, played_at)
+			`INSERT OR IGNORE INTO play_history (id, song_id, user_id, played_at)
 			 SELECT ?, id, ?, ? FROM song WHERE id = ?`,
 			&sqlitex.ExecOptions{Args: []any{db.NewID(), p.ID, playedAt, songID}})
 		if err != nil {
 			return nil, err
 		}
 		if conn.Changes() == 0 {
-			// Deleted since it was played. The other plays still count.
+			// Either sent before, which counts once, or deleted since it was
+			// played. The other plays still count.
+			if known, err := itemExists(conn, songID, itemTypeSong); err != nil {
+				return nil, err
+			} else if known {
+				recorded++
+				continue
+			}
 			s.log.Warn("play of an unknown song", "song", songID, "user", p.Name)
 			continue
 		}

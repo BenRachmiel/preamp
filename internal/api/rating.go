@@ -33,6 +33,11 @@ func (s *Server) handleSetRating(r *http.Request) (*SubsonicResponse, error) {
 			`DELETE FROM rating WHERE user_id = ? AND item_id = ?`,
 			&sqlitex.ExecOptions{Args: []any{p.ID, id}})
 	} else {
+		if known, err := itemExists(conn, id, itemTypeSong, itemTypeAlbum, itemTypeArtist); err != nil {
+			return nil, err
+		} else if !known {
+			return nil, &apiError{70, "item not found"}
+		}
 		err = sqlitex.ExecuteTransient(conn,
 			`INSERT INTO rating (user_id, item_id, rating) VALUES (?, ?, ?)
 			 ON CONFLICT(user_id, item_id) DO UPDATE SET rating = excluded.rating`,

@@ -43,6 +43,10 @@ func setupScanner(t *testing.T, musicDir string) (*Scanner, *db.DB) {
 		t.Fatalf("db.Open: %v", err)
 	}
 	t.Cleanup(func() { database.Close() })
+	// Someone for stars, plays and playlists to belong to; the first user is 1.
+	if _, err := database.SignIn("u", "u", "", db.Access{}); err != nil {
+		t.Fatal(err)
+	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	sc := New(database, musicDir, log)
@@ -642,7 +646,7 @@ func TestScanMarksPlaylistsOfDeletedSongsChanged(t *testing.T) {
 	}
 	err = sqlitex.ExecuteScript(conn, `
 		INSERT INTO playlist (id, user_id, name, updated_at) VALUES
-			('lost', 'u', 'Lost', '2020-01-01T00:00:00'), ('keep', 'u', 'Keep', '2020-01-01T00:00:00');
+			('lost', 1, 'Lost', '2020-01-01T00:00:00'), ('keep', 1, 'Keep', '2020-01-01T00:00:00');
 		INSERT INTO playlist_song SELECT 'lost', id, 0 FROM song WHERE path LIKE '%/b.mp3';
 		INSERT INTO playlist_song SELECT 'keep', id, 0 FROM song WHERE path LIKE '%/a.mp3';`, nil)
 	put()

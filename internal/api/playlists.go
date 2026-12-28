@@ -88,7 +88,7 @@ func (s *Server) handleGetPlaylist(r *http.Request) (*SubsonicResponse, error) {
 
 // loadPlaylist returns a playlist with its songs, which carry the user's stars and ratings.
 // Another user's playlist is not found unless it is public.
-func loadPlaylist(conn *sqlite.Conn, id, userID string) (*PlaylistWithSongs, error) {
+func loadPlaylist(conn *sqlite.Conn, id string, userID int64) (*PlaylistWithSongs, error) {
 	var pl PlaylistWithSongs
 	found := false
 	err := sqlitex.ExecuteTransient(conn, `
@@ -183,7 +183,7 @@ func (s *Server) handleCreatePlaylist(r *http.Request) (*SubsonicResponse, error
 
 // savePlaylist replaces a playlist's songs, and its name if one is given. Without an
 // ID it creates the playlist. It returns the ID.
-func savePlaylist(conn *sqlite.Conn, userID, playlistID, name string, songIDs []string) (_ string, err error) {
+func savePlaylist(conn *sqlite.Conn, userID int64, playlistID, name string, songIDs []string) (_ string, err error) {
 	endFn, err := sqlitex.ImmediateTransaction(conn)
 	if err != nil {
 		return "", err
@@ -389,7 +389,7 @@ func (s *Server) handleDeletePlaylist(r *http.Request) (_ *SubsonicResponse, err
 }
 
 // requireOwnPlaylist fails unless the playlist exists and belongs to the user.
-func requireOwnPlaylist(conn *sqlite.Conn, playlistID, userID string) error {
+func requireOwnPlaylist(conn *sqlite.Conn, playlistID string, userID int64) error {
 	found := false
 	err := sqlitex.ExecuteTransient(conn, `SELECT 1 FROM playlist WHERE id = ? AND user_id = ?`, &sqlitex.ExecOptions{
 		Args:       []any{playlistID, userID},

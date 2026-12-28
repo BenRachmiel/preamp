@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"zombiezen.com/go/sqlite"
 	"zombiezen.com/go/sqlite/sqlitex"
@@ -31,7 +32,8 @@ var (
 // User is someone who has signed in. Subject is the sign-in provider's permanent
 // id for them; Name is what they are called, which may change.
 type User struct {
-	ID, Subject, Name, Email, Status, Role, CreatedAt string
+	ID                                            int64
+	Subject, Name, Email, Status, Role, CreatedAt string
 }
 
 // Access is the rule for who may do what, in three tiers. Superadmins lists the
@@ -64,7 +66,7 @@ func Users(conn *sqlite.Conn, rest string, args ...any) (users []User, err error
 	err = sqlitex.ExecuteTransient(conn, userSelect+rest, &sqlitex.ExecOptions{
 		Args: args,
 		ResultFunc: func(st *sqlite.Stmt) error {
-			users = append(users, User{st.ColumnText(0), st.ColumnText(1), st.ColumnText(2), st.ColumnText(3),
+			users = append(users, User{st.ColumnInt64(0), st.ColumnText(1), st.ColumnText(2), st.ColumnText(3),
 				st.ColumnText(4), st.ColumnText(5), st.ColumnText(6)})
 			return nil
 		},
@@ -95,12 +97,13 @@ func (db *DB) UserBy(rest string, args ...any) (User, error) {
 }
 
 // SignIn returns the user with this subject, creating one the first time and
-// following changes of name and email. An empty name or email changes nothing.
+// following changes of email. The name is what Subsonic clients sign in with, so
+// it is set once: here, or later for a user still going by their subject.
 // A new user is pending if access names admins and they are not one.
 func (db *DB) SignIn(subject, name, email string, access Access) (User, error) {
 	u, err := db.UserBy("WHERE subject = ?", subject)
 	switch {
-	case err == nil && (name == "" || name == u.Name || isSuffixed(u.Name, name)) && (email == "" || email == u.Email):
+	case err == nil && (u.Name != u.Subject || name == "" && email == "" || name == u.Name) && (email == "" || email == u.Email):
 		return u, nil // the usual case, without the write connection
 	case err != nil && !errors.Is(err, ErrNoUser):
 		return User{}, err
@@ -120,6 +123,10 @@ func saveUser(conn *sqlite.Conn, subject, name, email string, access Access) (u 
 	exec := func(query string, args ...any) error {
 		return sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{Args: args})
 	}
+	// A provider with no username, such as Google, leaves the address to go by.
+	if name == "" {
+		name, _, _ = strings.Cut(email, "@")
+	}
 	u, err = OneUser(conn, "WHERE subject = ?", subject)
 	switch {
 	case errors.Is(err, ErrNoUser):
@@ -137,22 +144,21 @@ func saveUser(conn *sqlite.Conn, subject, name, email string, access Access) (u 
 		if name == "" {
 			name = subject
 		}
-		if name, err = freeName(conn, name, ""); err != nil {
+		if name, err = freeName(conn, name, 0); err != nil {
 			return User{}, err
 		}
-		id := NewID()
-		if err := exec("INSERT INTO user (id, subject, name, email, status, role) VALUES (?, ?, ?, ?, ?, ?)",
-			id, subject, name, email, status, RoleListener); err != nil {
+		if err := exec("INSERT INTO user (subject, name, email, status, role) VALUES (?, ?, ?, ?, ?)",
+			subject, name, email, status, RoleListener); err != nil {
 			return User{}, err
 		}
 		// The subject is what PREAMP_SUPERADMINS takes, and this is where to find it.
 		slog.Info("new user", "name", name, "subject", subject, "status", status)
-		return OneUser(conn, "WHERE id = ?", id)
+		return OneUser(conn, "WHERE subject = ?", subject)
 	case err != nil:
 		return User{}, err
 	}
 
-	if name != "" && name != u.Name {
+	if name != "" && name != u.Name && u.Name == u.Subject {
 		if u.Name, err = freeName(conn, name, u.ID); err != nil {
 			return User{}, err
 		}
@@ -165,7 +171,7 @@ func saveUser(conn *sqlite.Conn, subject, name, email string, access Access) (u 
 
 // freeName is name, or name-2 and so on if other users hold it: a name that was
 // given up and taken by someone else must not lead them to its former data.
-func freeName(conn *sqlite.Conn, name, ownID string) (string, error) {
+func freeName(conn *sqlite.Conn, name string, ownID int64) (string, error) {
 	candidate := name
 	for n := 2; ; n++ {
 		holder, err := OneUser(conn, "WHERE name = ?", candidate)
@@ -179,37 +185,16 @@ func freeName(conn *sqlite.Conn, name, ownID string) (string, error) {
 	}
 }
 
-// isSuffixed reports whether held is name as freeName had to alter it.
-func isSuffixed(held, name string) bool {
-	var n int
-	_, err := fmt.Sscanf(held, name+"-%d", &n)
-	return err == nil && held == fmt.Sprintf("%s-%d", name, n)
-}
-
-// userTables hold a user's id in user_id.
-var userTables = []string{"credential", "play_history", "playlist", "star", "rating"}
-
-// DeleteUser removes a user and everything that is theirs.
-func (db *DB) DeleteUser(id string) (err error) {
+// DeleteUser removes a user and, by cascade, everything that is theirs.
+func (db *DB) DeleteUser(id int64) error {
 	conn, put, err := db.WriteConn()
 	if err != nil {
 		return err
 	}
 	defer put()
-	defer sqlitex.Save(conn)(&err)
 
-	for _, query := range []string{
-		"DELETE FROM playlist_song WHERE playlist_id IN (SELECT id FROM playlist WHERE user_id = ?)",
-		"DELETE FROM credential WHERE user_id = ?",
-		"DELETE FROM play_history WHERE user_id = ?",
-		"DELETE FROM playlist WHERE user_id = ?",
-		"DELETE FROM star WHERE user_id = ?",
-		"DELETE FROM rating WHERE user_id = ?",
-		"DELETE FROM user WHERE id = ?",
-	} {
-		if err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{Args: []any{id}}); err != nil {
-			return err
-		}
+	if err := sqlitex.ExecuteTransient(conn, "DELETE FROM user WHERE id = ?", &sqlitex.ExecOptions{Args: []any{id}}); err != nil {
+		return err
 	}
 	if conn.Changes() == 0 {
 		return ErrNoUser
@@ -246,55 +231,12 @@ func (db *DB) MergeUsers(from, to string) (moved int, err error) {
 	exec := func(query string, args ...any) error {
 		return sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{Args: args})
 	}
-	for _, table := range userTables {
+	for _, table := range userData {
 		if err := exec("UPDATE OR IGNORE "+table+" SET user_id = ?2 WHERE user_id = ?1", source.ID, target.ID); err != nil {
 			return 0, err
 		}
 		moved += conn.Changes()
 	}
-	// What is left duplicates something the target has.
-	for _, query := range []string{
-		"DELETE FROM star WHERE user_id = ?",
-		"DELETE FROM rating WHERE user_id = ?",
-		"DELETE FROM user WHERE id = ?",
-	} {
-		if err := exec(query, source.ID); err != nil {
-			return 0, err
-		}
-	}
-	return moved, nil
-}
-
-// adoptUsernames turns the usernames that data used to be filed under into users,
-// taking the name for the subject until they next sign in. It finds nothing to do
-// once every user_id is a user's id.
-func adoptUsernames(conn *sqlite.Conn) (err error) {
-	defer sqlitex.Save(conn)(&err)
-
-	union := ""
-	for i, table := range userTables {
-		if i > 0 {
-			union += " UNION "
-		}
-		union += "SELECT user_id FROM " + table
-	}
-	var names []string
-	if err := sqlitex.ExecuteTransient(conn,
-		"SELECT user_id FROM ("+union+") WHERE user_id NOT IN (SELECT id FROM user)",
-		&sqlitex.ExecOptions{ResultFunc: func(st *sqlite.Stmt) error { names = append(names, st.ColumnText(0)); return nil }}); err != nil {
-		return err
-	}
-	for _, name := range names {
-		u, err := saveUser(conn, name, "", "", Access{})
-		if err != nil {
-			return err
-		}
-		for _, table := range userTables {
-			if err := sqlitex.ExecuteTransient(conn, "UPDATE "+table+" SET user_id = ? WHERE user_id = ?",
-				&sqlitex.ExecOptions{Args: []any{u.ID, name}}); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	// What is left duplicates something the target has, and goes with the source.
+	return moved, exec("DELETE FROM user WHERE id = ?", source.ID)
 }

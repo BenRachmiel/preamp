@@ -37,6 +37,9 @@ type Scanner struct {
 	scanning atomic.Bool
 	count    atomic.Int64
 
+	// Exclude lists folders, relative to the music folder, that are not indexed.
+	Exclude []string
+
 	mu     sync.Mutex // guards the start and end of a scan, and rescan
 	rescan bool       // a scan was requested while one was running
 
@@ -225,6 +228,9 @@ func (s *Scanner) scan() error {
 			s.log.Warn("walk error", "path", path, "err", err)
 			unreadable = append(unreadable, path)
 			return nil
+		}
+		if d.IsDir() && s.excluded(path) {
+			return filepath.SkipDir
 		}
 		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
 			return nil
@@ -584,7 +590,8 @@ func (s *Scanner) upsertArtist(conn *sqlite.Conn, name string) (string, error) {
 	id := db.NewID()
 	var resultID string
 	err := sqlitex.ExecuteTransient(conn, `
-		INSERT INTO artist (id, name) VALUES (?, ?)
+		INSERT INTO artist (id, name) VALUES (
+			COALESCE((SELECT id FROM missing_group WHERE artist_id = '' AND name = ?2), ?1), ?2)
 		ON CONFLICT(name) DO UPDATE SET name = name
 		RETURNING id
 	`, &sqlitex.ExecOptions{
@@ -601,7 +608,8 @@ func (s *Scanner) upsertAlbum(conn *sqlite.Conn, artistID, name string, year int
 	id := db.NewID()
 	var resultID string
 	err := sqlitex.ExecuteTransient(conn, `
-		INSERT INTO album (id, artist_id, name, year, genre) VALUES (?, ?, ?, ?, ?)
+		INSERT INTO album (id, artist_id, name, year, genre) VALUES (
+			COALESCE((SELECT id FROM missing_group WHERE artist_id = ?2 AND name = ?3), ?1), ?2, ?3, ?4, ?5)
 		ON CONFLICT(artist_id, name) DO UPDATE SET year = excluded.year, genre = excluded.genre
 		RETURNING id
 	`, &sqlitex.ExecOptions{
@@ -753,6 +761,11 @@ func (s *Scanner) deleteSongs(paths []string) error {
 	return nil
 }
 
+func (s *Scanner) excluded(path string) bool {
+	rel, err := filepath.Rel(s.musicDir, path)
+	return err == nil && slices.Contains(s.Exclude, rel)
+}
+
 // deleteOrphans removes albums with no songs, and artists with neither songs nor albums.
 func (s *Scanner) deleteOrphans(conn *sqlite.Conn, changes remap) (err error) {
 	endFn, err := sqlitex.ImmediateTransaction(conn)
@@ -763,6 +776,19 @@ func (s *Scanner) deleteOrphans(conn *sqlite.Conn, changes remap) (err error) {
 
 	if err := carryAnnotations(conn, changes); err != nil {
 		return fmt.Errorf("carrying stars and ratings: %w", err)
+	}
+	// Remember the ids of those that are starred or rated, for when they return.
+	const annotated = `(EXISTS (SELECT 1 FROM star WHERE item_id = x.id) OR EXISTS (SELECT 1 FROM rating WHERE item_id = x.id))`
+	for _, query := range []string{
+		`INSERT OR REPLACE INTO missing_group (id, artist_id, name) SELECT id, artist_id, name FROM album x
+		 WHERE id NOT IN (SELECT album_id FROM song) AND ` + annotated,
+		`INSERT OR REPLACE INTO missing_group (id, artist_id, name) SELECT id, '', name FROM artist x
+		 WHERE id NOT IN (SELECT artist_id FROM song)
+		   AND id NOT IN (SELECT artist_id FROM album WHERE id IN (SELECT album_id FROM song)) AND ` + annotated,
+	} {
+		if err := sqlitex.ExecuteTransient(conn, query, nil); err != nil {
+			return err
+		}
 	}
 	if err := sqlitex.ExecuteTransient(conn,
 		`DELETE FROM album WHERE id NOT IN (SELECT DISTINCT album_id FROM song)`, nil); err != nil {

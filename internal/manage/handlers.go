@@ -355,7 +355,7 @@ func scanCredentialView(stmt *sqlite.Stmt) credentialView {
 	}
 }
 
-func (s *ManageServer) listCredentials(userID string) ([]credentialView, error) {
+func (s *ManageServer) listCredentials(userID int64) ([]credentialView, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
 		return nil, err
@@ -382,7 +382,7 @@ func (s *ManageServer) listCredentials(userID string) ([]credentialView, error) 
 	return creds, nil
 }
 
-func (s *ManageServer) getCredential(id, userID string) (*credentialView, error) {
+func (s *ManageServer) getCredential(id string, userID int64) (*credentialView, error) {
 	conn, put, err := s.db.ReadConn()
 	if err != nil {
 		return nil, err

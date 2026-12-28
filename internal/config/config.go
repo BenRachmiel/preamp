@@ -32,6 +32,12 @@ type Config struct {
 
 	// PREAMP_SUPERADMINS ("subject,subject"): users who decide who is an admin. None: everyone does.
 	Superadmins []string
+	// PREAMP_OPEN=1: run without superadmins, so everyone who signs in is one.
+	Open bool
+	// PREAMP_SCAN_EXCLUDE ("dir,dir", relative to MusicDir): folders not indexed.
+	ScanExclude []string
+	// PREAMP_DEBUG_LISTEN: where to serve pprof, which has no auth; empty: nowhere.
+	DebugListenAddr string
 	// PREAMP_MERGE_USERS ("from=to,from=to", by subject): users to merge at startup.
 	MergeUsers []UserMerge
 
@@ -103,6 +109,22 @@ func Load() (*Config, error) {
 		if subject = strings.TrimSpace(subject); subject != "" {
 			c.Superadmins = append(c.Superadmins, subject)
 		}
+	}
+	for _, dir := range strings.Split(os.Getenv("PREAMP_SCAN_EXCLUDE"), ",") {
+		if dir = strings.TrimSpace(dir); dir != "" {
+			c.ScanExclude = append(c.ScanExclude, filepath.Clean(dir))
+		}
+	}
+	c.DebugListenAddr = envOr("PREAMP_DEBUG_LISTEN", "")
+
+	// A forgotten setting must not let everyone in, or send their plays to one
+	// person's ListenBrainz account.
+	c.Open = c.AuthDisabled || envOr("PREAMP_OPEN", "") == "1"
+	if len(c.Superadmins) == 0 && !c.Open {
+		return nil, fmt.Errorf("set PREAMP_SUPERADMINS to the sign-in subjects in charge, or PREAMP_OPEN=1 to make everyone who signs in one")
+	}
+	if len(c.Superadmins) > 0 && c.ListenBrainzToken != "" && c.ListenBrainzUser == "" {
+		return nil, fmt.Errorf("set PREAMP_LISTENBRAINZ_USER to whose plays the token is for")
 	}
 	if c.MergeUsers, err = parseMerges(os.Getenv("PREAMP_MERGE_USERS")); err != nil {
 		return nil, fmt.Errorf("invalid PREAMP_MERGE_USERS: %w", err)

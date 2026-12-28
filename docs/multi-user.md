@@ -1,6 +1,6 @@
 # Multi-user design
 
-Status: built on the local `multiuser` branches (preamp, rig, talos-cluster); nothing is pushed or deployed.
+Status: in review on the `multiuser` branches of preamp, rig and talos-cluster; not deployed.
 The Dex changes under "More sign-in providers" are not made.
 
 ## Aim
@@ -10,13 +10,16 @@ preamp stays small and fast and owns users and their data. rig builds features o
 ## Users
 
 ```
-user(id, subject UNIQUE, name UNIQUE, email, status, role, created_at)
+user(id INTEGER, subject UNIQUE, name UNIQUE NOCASE, email, status, role, created_at)
 ```
 
-- `id` is preamp's own. `credential`, `play_history`, `star`, `rating` and `playlist` refer to it.
+- `id` is preamp's own number, never reused. `credential`, `play_history`, `star`, `rating` and `playlist` refer to it
+  by foreign key, so removing a user removes their rows, and nothing can be written for one who is gone. The APIs
+  give it as a string, and rig keys on it rather than on names.
 - `subject` is the sign-in provider's permanent id (OIDC `sub`). It identifies the person.
-- `name` is what they are called, and the Subsonic `u=`. It follows a rename at the provider. If another
-  user holds it, the newcomer gets a suffix, so nobody inherits data.
+- `name` is what they are called, and the Subsonic `u=`, so it is set once: from the provider's username, else the
+  start of the email address. A rename there does not break anyone's player. If another user holds it, whatever
+  the case, the newcomer gets a suffix.
 - A user is created the first time they are seen. preamp logs it, with the subject.
 
 ## Access
@@ -24,21 +27,27 @@ user(id, subject UNIQUE, name UNIQUE, email, status, role, created_at)
 - `status`: `pending`, `active` or `disabled`. Only active users can do anything besides learn their status.
 - `role`: `admin` or `listener`, stored and set on rig's Users page.
 - **Superadmin** is not stored: `PREAMP_SUPERADMINS` lists the subjects. Nothing in the UI can demote, disable or
-  remove them. Unset, everyone is one and nobody waits, as before users existed.
-- With it set, a new user is `pending` until an admin approves them. At most 100 can wait.
+  remove them. preamp refuses to start with none unless `PREAMP_OPEN=1`, where everyone is one and nobody waits.
+- A new user is `pending` until an admin approves them. At most 100 can wait.
 - **Disable** refuses their credentials and web requests at once (rig reuses an answer for 10 s) and keeps their
   data. **Remove** deletes it. Signing in again after removal makes a new pending account.
 
 | | Listener | Admin | Superadmin |
 |---|---|---|---|
 | Play, and keep own stars, ratings, playlists and credentials | yes | yes | yes |
-| Change the library, scan, imports, Discover (rig; preamp for scans) | | yes | yes |
+| Change the library, scan, imports, the inbox, Discover (rig; preamp for scans) | | yes | yes |
 | Approve, disable and remove listeners; see all credentials; revoke listeners' | | yes | yes |
 | Grant and remove admin; manage admins and their credentials | | | yes |
 
 Nobody changes their own account, nobody creates or renews another's credential, and everyone's play history is
 for admins. preamp never sees rig's file changes (its music volume is read-only), so rig enforces those, using
-`/admin/whoami`. No answer means no access.
+`/admin/whoami`. No answer means no access. rig names what a listener may read; anything else is for admins, so a
+new route starts closed.
+
+The download inbox is not part of the library: preamp does not index it (`PREAMP_SCAN_EXCLUDE`), and rig shows it
+only to admins.
+
+preamp logs who approved, disabled, promoted, removed or revoked whom.
 
 ## rig acts for the signed-in user
 
@@ -51,11 +60,21 @@ can act as anyone, so the NetworkPolicy lets only rig in.
 A credential can be private (its plays are not recorded, so they reach neither statistics nor ListenBrainz) or
 read-only (no changes to stars, ratings or playlists).
 
+## Plays
+
+A play is one user, song and second. Sending it again succeeds and records nothing, so a client can retry.
+
 ## Deleted files keep people's data
 
 A vanished song that someone's plays, stars, ratings or playlists refer to is remembered in `missing_song`. It
-is hidden meanwhile, and gets its id back when a file with the same audio appears. Not covered: album and artist
-stars (a returning album gets a new id), and a different rip of the same track.
+is hidden meanwhile, and gets its id back when a file with the same audio appears. Starred or rated albums and
+artists are remembered by name in `missing_group` and get theirs back likewise. Not covered: a different rip of the
+same track. Stars and ratings on things that do not exist are refused.
+
+## Schema versions
+
+`schema_version` counts the steps in `internal/db/migrate.go` that have run. They run once, in one transaction, and
+preamp refuses a database newer than itself.
 
 ## For building on in rig
 
@@ -74,7 +93,7 @@ The same person signing in through two connectors is two users; there is no acco
 
 ## Upgrading
 
-1. Every username that data was filed under becomes an active user, with that string as subject and name.
+1. Once, every username that data was filed under becomes an active user, with that string as subject and name.
    What was filed under an OIDC `sub` therefore already belongs to that person, and gets their name at next
    sign-in.
 2. `PREAMP_MERGE_USERS="rig=<sub>"` moves what the old web player filed under `rig`. The built-in `/manage/` UI
