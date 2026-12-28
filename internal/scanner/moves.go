@@ -253,7 +253,9 @@ func (s *Scanner) forgetRevived() error {
 		return err
 	}
 	defer put()
+	// A song that is back was added when it first was; '' is from before that was kept
 	return sqlitex.ExecuteScript(conn, `
+		UPDATE song SET created_at = m.created_at FROM missing_song m WHERE m.id = song.id AND m.created_at != '';
 		DELETE FROM missing_song WHERE id IN (SELECT id FROM song);
 		DELETE FROM missing_group WHERE id IN (SELECT id FROM album UNION ALL SELECT id FROM artist);`, nil)
 }

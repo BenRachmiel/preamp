@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,11 +19,11 @@ func TestPlayCountsInARange(t *testing.T) {
 	addPlayAt(t, srv, "s1", "bob", day(2))
 
 	for query, want := range map[string][]playCount{
-		"":                          {{"s1", 2, "2026-03-02T10:00:00Z"}, {"s2", 1, "2026-03-03T10:00:00Z"}},
-		"from=2026-03-02T10:00:00Z": {{"s1", 1, "2026-03-02T10:00:00Z"}, {"s2", 1, "2026-03-03T10:00:00Z"}},
-		"to=2026-03-02T10:00:00Z":   {{"s1", 1, "2026-03-01T10:00:00Z"}},
+		"":                          {{"s1", 2}, {"s2", 1}},
+		"from=2026-03-02T10:00:00Z": {{"s1", 1}, {"s2", 1}},
+		"to=2026-03-02T10:00:00Z":   {{"s1", 1}},
 		// Offsets are honoured: this is 09:00 to 11:00 UTC on the 3rd.
-		"from=2026-03-03T11:00:00%2B02:00&to=2026-03-03T13:00:00%2B02:00": {{"s2", 1, "2026-03-03T10:00:00Z"}},
+		"from=2026-03-03T11:00:00%2B02:00&to=2026-03-03T13:00:00%2B02:00": {{"s2", 1}},
 		"from=2027-01-01T00:00:00Z":                                       {},
 	} {
 		w := adminGet(t, srv, "/admin/playcounts?"+query, "alice")
@@ -76,8 +77,21 @@ func TestOtherUsersPlaysAreForAdmins(t *testing.T) {
 				continue
 			}
 			var plays int
-			if path[len("/admin/")] == 'l' {
-				plays = decodeJSON[listeningResponse](t, w).Totals.Plays
+			if strings.HasPrefix(path, "/admin/listening") {
+				r := decodeJSON[listeningResponse](t, w)
+				plays = r.Totals.Plays
+				inSeries := 0
+				for _, p := range r.Series {
+					inSeries += p.Plays
+				}
+				if inSeries != plays {
+					t.Errorf("%s asking for %q: series has %d plays, totals %d", tc.as, tc.user, inSeries, plays)
+				}
+				for _, a := range r.TopArtists {
+					if a.AlbumID == "" {
+						t.Errorf("%s asking for %q: %s has no album", tc.as, tc.user, a.Name)
+					}
+				}
 			} else {
 				for _, c := range decodeJSON[struct{ Counts []playCount }](t, w).Counts {
 					plays += c.Plays

@@ -12,12 +12,12 @@ import (
 type playCount struct {
 	SongID string `json:"songId"`
 	Plays  int    `json:"plays"`
-	Last   string `json:"last"`
 }
 
 // handlePlayCounts counts plays per song, for a client to join with the song
 // list. from (inclusive) and to (exclusive) are optional RFC 3339 instants, and
-// user is as for listening. Songs without plays in the range are left out.
+// user is as for listening. Songs without plays in the range are left out; songs
+// whose files are gone are not, so the sum can exceed what listening reports.
 func (s *Server) handlePlayCounts(w http.ResponseWriter, r *http.Request) error {
 	user, err := whosePlays(r)
 	if err != nil {
@@ -34,7 +34,7 @@ func (s *Server) handlePlayCounts(w http.ResponseWriter, r *http.Request) error 
 			return &apiError{http.StatusBadRequest, bound.param + " must be an RFC 3339 time"}
 		}
 		where += " AND played_at " + bound.op + " ?"
-		args = append(args, at.UTC().Format(playedAtLayout))
+		args = append(args, db.Timestamp(at))
 	}
 
 	conn, put, err := s.db.ReadConn()
@@ -44,8 +44,8 @@ func (s *Server) handlePlayCounts(w http.ResponseWriter, r *http.Request) error 
 	defer put()
 
 	counts, err := queryAll(conn, func(st *sqlite.Stmt) playCount {
-		return playCount{st.ColumnText(0), st.ColumnInt(1), db.WithZone(st.ColumnText(2))}
-	}, "SELECT song_id, COUNT(*), MAX(played_at) FROM play_history WHERE "+where+" GROUP BY song_id", args...)
+		return playCount{st.ColumnText(0), st.ColumnInt(1)}
+	}, "SELECT song_id, COUNT(*) FROM play_history WHERE "+where+" GROUP BY song_id", args...)
 	if err != nil {
 		return err
 	}

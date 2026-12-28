@@ -188,12 +188,15 @@ func (s *Server) handleListening(w http.ResponseWriter, r *http.Request) error {
 			resp.ByHour[at.Hour()]++
 		})
 
-	q(`SELECT a.id, a.name, COUNT(*) plays, COALESCE(SUM(s.duration), 0) secs,
+	// The album is looked up for the artists that are kept only: it walks the range again each time
+	q(`SELECT a.id, a.name, a.plays, a.secs,
 	          (SELECT s2.album_id FROM play_history ph2 JOIN song s2 ON s2.id = ph2.song_id
 	           WHERE s2.artist_id = a.id AND `+topTheirs+` AND ph2.played_at >= ?
 	           GROUP BY s2.album_id ORDER BY COUNT(*) DESC, s2.album_id LIMIT 1) top_album
-	   FROM play_history ph JOIN song s ON s.id = ph.song_id JOIN artist a ON a.id = s.artist_id
-	   WHERE `+theirs+` AND ph.played_at >= ? GROUP BY a.id ORDER BY plays DESC, secs DESC, a.name LIMIT ?`,
+	   FROM (SELECT a.id, a.name, COUNT(*) plays, COALESCE(SUM(s.duration), 0) secs
+	         FROM play_history ph JOIN song s ON s.id = ph.song_id JOIN artist a ON a.id = s.artist_id
+	         WHERE `+theirs+` AND ph.played_at >= ? GROUP BY a.id ORDER BY plays DESC, secs DESC, a.name LIMIT ?) a
+	   ORDER BY a.plays DESC, a.secs DESC, a.name`,
 		[]any{user, since, user, since, topN}, func(st *sqlite.Stmt) {
 			resp.TopArtists = append(resp.TopArtists, topArtist{st.ColumnText(0), st.ColumnText(1), st.ColumnText(4), st.ColumnInt(2), st.ColumnInt(3)})
 		})

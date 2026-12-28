@@ -158,7 +158,7 @@ created the first time they sign in.
 | Role | Can |
 |------|-----|
 | Listener | Play, and keep their own stars, ratings, playlists and credentials |
-| Admin | Also scan, approve, disable and remove listeners, and see and revoke listeners' credentials |
+| Admin | Also scan, approve, disable and remove listeners, see and revoke listeners' credentials, and see anyone's plays and listening statistics |
 | Superadmin | Also grant and remove the admin role. Listed in `PREAMP_SUPERADMINS`, so nobody can demote them in the app |
 
 A new account waits as *pending* until an admin approves it. With `PREAMP_OPEN=1` and no superadmins, nobody waits and

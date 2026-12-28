@@ -726,8 +726,8 @@ func (s *Scanner) deleteSongs(paths []string) error {
 			}
 
 			for _, q := range []string{
-				`INSERT OR REPLACE INTO missing_song (id, fingerprint, path, title, artist, album)
-				 SELECT s.id, s.fingerprint, s.path, s.title, a.name, al.name
+				`INSERT OR REPLACE INTO missing_song (id, fingerprint, path, title, artist, album, created_at)
+				 SELECT s.id, s.fingerprint, s.path, s.title, a.name, al.name, s.created_at
 				 FROM song s JOIN artist a ON a.id = s.artist_id JOIN album al ON al.id = s.album_id
 				 WHERE s.id IN (` + idPlaceholders + `) AND (
 				       EXISTS (SELECT 1 FROM play_history WHERE song_id = s.id)
