@@ -357,6 +357,7 @@ func TestScanSongThatComesBackKeepsItsHistory(t *testing.T) {
 	run(t, sc)
 	id := songID(t, database, root, "X/LP/1.mp3")
 	annotate(t, database, id)
+	execSQL(t, database, "UPDATE song SET created_at = '2020-01-02T03:04:05' WHERE id = ?", id)
 
 	os.Remove(filepath.Join(root, "X/LP/1.mp3"))
 	run(t, sc)
@@ -368,6 +369,9 @@ func TestScanSongThatComesBackKeepsItsHistory(t *testing.T) {
 		t.Fatalf("song id = %q, want %q", got, id)
 	}
 	checkAnnotated(t, database, id)
+	if got := query(t, database, "SELECT created_at FROM song WHERE id = ?", id); got != "2020-01-02T03:04:05" {
+		t.Errorf("created_at = %q, want the date it was first added", got)
+	}
 	if got := query(t, database, "SELECT COUNT(*) FROM missing_song"); got != "0" {
 		t.Errorf("missing songs = %s, want 0", got)
 	}

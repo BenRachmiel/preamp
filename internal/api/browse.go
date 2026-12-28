@@ -251,6 +251,7 @@ func songFromRow(stmt *sqlite.Stmt) SongID3 {
 		Album:       stmt.ColumnText(14),
 		AlbumID:     stmt.ColumnText(15),
 		Type:        "music",
+		Created:     db.WithZone(stmt.ColumnText(21)),
 		ReplayGain: &ReplayGain{
 			TrackGain: columnFloat(stmt, 17),
 			TrackPeak: columnFloat(stmt, 18),

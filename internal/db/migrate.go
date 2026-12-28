@@ -12,7 +12,7 @@ import (
 
 // migrations take a database from each version to the next; the version is their
 // count so far. A change to the schema is a new one: the earlier never run again.
-var migrations = []func(*sqlite.Conn) error{toVersion1}
+var migrations = []func(*sqlite.Conn) error{toVersion1, toVersion2}
 
 // migrate brings the database up to date in one transaction.
 func migrate(conn *sqlite.Conn) (err error) {
@@ -66,6 +66,11 @@ func matches(conn *sqlite.Conn, query string, args ...any) (found bool, err erro
 
 func hasTable(conn *sqlite.Conn, name string) (bool, error) {
 	return matches(conn, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", name)
+}
+
+// toVersion2 remembers when a vanished song was added, to restore it on return.
+func toVersion2(conn *sqlite.Conn) error {
+	return sqlitex.ExecuteTransient(conn, "ALTER TABLE missing_song ADD COLUMN created_at TEXT NOT NULL DEFAULT ''", nil)
 }
 
 // toVersion1 creates the schema, or converts a database from before versions, in
